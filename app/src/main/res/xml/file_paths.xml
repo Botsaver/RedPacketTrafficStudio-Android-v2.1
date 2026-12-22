@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path name="ext_captures" path="." />
+    <files-path name="int_captures" path="." />
+    <cache-path name="cache_exports" path="." />
+</paths>

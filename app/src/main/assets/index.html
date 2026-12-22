@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+<title>Red Packet Traffic Research Studio</title>
+<style>
+  :root {
+    --bg: #0b0f17; --panel: #111827; --panel2: #1a2335; --border: #273449;
+    --text: #e2e8f0; --muted: #94a3b8; --accent: #ef4444; --gold: #f59e0b;
+    --blue: #38bdf8; --green: #22c55e; --purple: #a855f7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace; background: var(--bg); color: var(--text); font-size: 13px; }
+  header { position: sticky; top: 0; z-index: 20; background: #0f172a; border-bottom: 1px solid var(--border); padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  header h1 { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  .pill { font-size: 10px; padding: 2px 8px; border-radius: 99px; background: #1e293b; color: var(--muted); border: 1px solid var(--border); }
+  .pill.live { background: #14532d; color: #86efac; border-color: #22c55e; }
+  nav { display: flex; overflow-x: auto; gap: 6px; padding: 8px 10px; background: #0d1320; border-bottom: 1px solid var(--border); scrollbar-width: none; }
+  nav button { flex: 0 0 auto; background: var(--panel); color: var(--muted); border: 1px solid var(--border); padding: 7px 11px; border-radius: 8px; font-size: 12px; cursor: pointer; }
+  nav button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  main { padding: 12px; max-width: 1280px; margin: 0 auto; }
+  .screen { display: none; }
+  .screen.active { display: block; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+  .card.live-box { border-color: #166534; background: linear-gradient(180deg, #0f1c1a 0%, #111827 100%); }
+  .stat-val { font-size: 21px; font-weight: 700; color: #fff; margin-top: 4px; }
+  .stat-lbl { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+  input, select, textarea { background: #0b1220; color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; font-size: 12px; font-family: inherit; }
+  input[type=text], textarea { flex: 1 1 160px; }
+  textarea { width: 100%; min-height: 90px; }
+  .btn { background: var(--blue); color: #082f49; border: none; padding: 8px 12px; border-radius: 7px; font-weight: 600; font-size: 12px; cursor: pointer; }
+  .btn.green { background: var(--green); color: #052e16; }
+  .btn.red { background: var(--accent); color: #fff; }
+  .btn.gold { background: var(--gold); color: #1c1917; }
+  .btn.ghost { background: var(--panel2); color: var(--text); border: 1px solid var(--border); }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 8px; border-bottom: 1px solid #1e293b; text-align: left; vertical-align: top; }
+  th { background: var(--panel2); color: var(--muted); position: sticky; top: 0; font-weight: 600; }
+  tr:hover td { background: rgba(56, 189, 248, 0.06); }
+  .tag { display: inline-block; padding: 2px 6px; border-radius: 5px; font-size: 10px; font-weight: 600; }
+  .t-observed { background: #14532d; color: #86efac; }
+  .t-correlated { background: #1e3a8a; color: #93c5fd; }
+  .t-inferred { background: #78350f; color: #fde68a; }
+  .t-unknown, .t-not_present { background: #1f2937; color: #9ca3af; }
+  .t-decoded { background: #064e3b; color: #6ee7b7; }
+  .t-metadata_only { background: #1e3a8a; color: #93c5fd; }
+  .t-encrypted { background: #581c87; color: #d8b4fe; }
+  .t-partial { background: #78350f; color: #fde68a; }
+  .t-undecodable, .t-malformed { background: #7f1d1d; color: #fca5a5; }
+  pre { background: #070b12; border: 1px solid var(--border); border-radius: 8px; padding: 10px; overflow-x: auto; font-size: 11px; color: #cbd5e1; white-space: pre-wrap; word-break: break-all; }
+  .stage-card { border-left: 3px solid var(--border); padding: 10px 12px; background: var(--panel); border-radius: 8px; margin-bottom: 10px; }
+  .stage-card.s-observed { border-left-color: var(--green); }
+  .stage-card.s-correlated { border-left-color: var(--blue); }
+  .stage-card.s-not_present { border-left-color: #475569; opacity: 0.78; }
+  .muted { color: var(--muted); font-size: 11px; }
+  .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.8); z-index: 50; padding: 14px; overflow-y: auto; }
+  .modal.open { display: block; }
+  .modal-box { max-width: 900px; margin: 20px auto; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Red Packet Traffic Studio <span id="liveBadge" class="pill">IDLE</span></h1>
+  <button id="topCaptureBtn" class="btn green" onclick="toggleCapture()">Start Capture</button>
+</header>
+
+<nav id="navTabs">
+  <button class="active" data-s="dashboard">1. Live &amp; Dashboard</button>
+  <button data-s="files">2. Files &amp; Captures</button>
+  <button data-s="packets">3. Packet Explorer</button>
+  <button data-s="protobuf">4. Protobuf Explorer</button>
+  <button data-s="timeline">5. Red Packet Timeline</button>
+  <button data-s="compare">6. Session Compare</button>
+  <button data-s="apk">7. APK Explorer</button>
+  <button data-s="catalogue">8. Protocol Catalogue</button>
+  <button data-s="mappings">9. Evidence Mapping</button>
+  <button data-s="export">10. Export &amp; PCAP</button>
+</nav>
+
+<main>
+  <!-- 1. Live Capture & Research Dashboard -->
+  <section id="s-dashboard" class="screen active">
+    <div class="card live-box">
+      <strong>Live Per-App All-Traffic Inspector (TCP + UDP + DNS + TLS SNI + HTTP + WS + KCP + Protobuf)</strong>
+      <div class="row" style="margin-top:8px;">
+        <select id="targetPkgSelect" onchange="syncCustomPkg()">
+          <option value="com.wejoy.weplay">WePlay Global (com.wejoy.weplay)</option>
+          <option value="com.wejoy.weplay.ar">WePlay AR (com.wejoy.weplay.ar)</option>
+          <option value="ALL_APPS">All Apps (excluding studio)</option>
+          <option value="CUSTOM">Custom package name...</option>
+        </select>
+        <input id="customPkgInput" type="text" placeholder="Package name" value="com.wejoy.weplay" />
+        <input id="sessionNameInput" type="text" value="" placeholder="Session name (auto if blank)" />
+      </div>
+      <div class="row">
+        <button id="btnStartCap" class="btn green" onclick="startLive()">Start Live Capture</button>
+        <button id="btnStopCap" class="btn red" onclick="stopLive()">Stop Capture</button>
+        <button class="btn gold" onclick="N.exportLivePcap()">Export Live .PCAP</button>
+        <button class="btn ghost" onclick="importPrompt()">+ Import PCAP/HAR/JSON/HEX/APK</button>
+      </div>
+      <div id="liveStatusLine" class="muted">Passive local VPN inspection only (no packet injection/replay; credentials redacted).</div>
+    </div>
+
+    <div class="grid" id="dashStats"></div>
+
+    <div class="card">
+      <strong>Traffic Breakdown by Protocol Layer (TCP vs UDP vs DNS vs TLS vs WS vs KCP)</strong>
+      <div class="table-wrap" style="margin-top:8px;">
+        <table><thead><tr><th>Transport</th><th>App Protocol</th><th>Packets</th></tr></thead><tbody id="dashProtoBody"></tbody></table>
+      </div>
+    </div>
+
+    <div class="card">
+      <strong>Top Contacted Endpoints / Hosts</strong>
+      <div class="table-wrap" style="margin-top:8px;">
+        <table><thead><tr><th>Destination Host / IP:Port</th><th>Packets</th></tr></thead><tbody id="dashHostsBody"></tbody></table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <button class="btn ghost" onclick="loadDemo()">Load Offline Demo Fixture</button>
+        <button class="btn ghost" onclick="resetAll()">Clear Workspace</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Imported & Captured Files -->
+  <section id="s-files" class="screen">
+    <div class="card">
+      <div class="row">
+        <strong>Artifacts &amp; Live Capture Sessions</strong>
+        <button class="btn" onclick="renderFiles()">Refresh</button>
+        <button class="btn red" onclick="importPrompt()">+ Import Files</button>
+      </div>
+      <div class="table-wrap">
+        <table><thead><tr><th>ID</th><th>File</th><th>Type</th><th>Size</th><th>Status</th><th>Summary</th></tr></thead><tbody id="filesBody"></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Packet Explorer -->
+  <section id="s-packets" class="screen">
+    <div class="card">
+      <div class="row">
+        <input id="pktSearch" type="text" placeholder="Search host, red packet, rain, claim, reward, svc, cmd, sni..." oninput="renderPackets()" />
+        <select id="pktTransport" onchange="renderPackets()">
+          <option value="ALL">All Protocols</option>
+          <option value="TCP">TCP (All)</option>
+          <option value="UDP">UDP (All)</option>
+          <option value="DNS">DNS</option>
+          <option value="TLS_SNI">TLS SNI (Hosts)</option>
+          <option value="TLS_ENCRYPTED">TLS Encrypted</option>
+          <option value="HTTP">HTTP</option>
+          <option value="HTTPS_HAR">HTTPS (HAR)</option>
+          <option value="WEBSOCKET">WebSocket</option>
+          <option value="KCP">KCP</option>
+          <option value="PROTOBUF">Protobuf</option>
+        </select>
+        <select id="pktStatus" onchange="renderPackets()">
+          <option value="ALL">All Statuses</option>
+          <option value="decoded">Decoded</option>
+          <option value="metadata_only">Metadata / SNI</option>
+          <option value="partial">Partial</option>
+          <option value="encrypted">Encrypted</option>
+          <option value="undecodable">Undecodable</option>
+        </select>
+        <button class="btn" onclick="renderPackets()">Refresh</button>
+      </div>
+      <div class="row">
+        <button class="btn ghost" onclick="quickFilter('red')">Red Packet</button>
+        <button class="btn ghost" onclick="quickFilter('rain')">Rain</button>
+        <button class="btn ghost" onclick="quickFilter('countdown')">Countdown</button>
+        <button class="btn ghost" onclick="quickFilter('claim')">Claim</button>
+        <button class="btn ghost" onclick="quickFilter('reward')">Reward</button>
+        <button class="btn ghost" onclick="quickFilter('balance')">Balance</button>
+        <button class="btn ghost" onclick="quickFilter('weplay')">WePlay Hosts</button>
+        <button class="btn ghost" onclick="quickFilter('')">Reset</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Time</th><th>Dir</th><th>Proto</th><th>Src -&gt; Dst</th><th>Svc/Cmd/Evt</th><th>Size</th><th>Status</th></tr></thead>
+          <tbody id="packetsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. Protobuf Explorer -->
+  <section id="s-protobuf" class="screen">
+    <div class="card">
+      <strong>Schema-Free Protobuf &amp; Binary Frame Explorer</strong>
+      <div class="row" style="margin-top:8px;">
+        <textarea id="pbHexInput" placeholder="Paste raw hex payload (auto-detects gzip/zlib, custom header offset, varints, nested messages, packed varints)"></textarea>
+      </div>
+      <div class="row">
+        <button class="btn" onclick="runProtobufDecode()">Decode Wire Format</button>
+        <button class="btn ghost" onclick="document.getElementById('pbHexInput').value='08904e120f7265645f7061636b65745f64726f70180a';runProtobufDecode();">Try Sample Hex</button>
+      </div>
+      <pre id="pbOutput">Decoded protobuf wire tree will appear here...</pre>
+    </div>
+  </section>
+
+  <!-- 5. Red Packet Timeline -->
+  <section id="s-timeline" class="screen">
+    <div class="card">
+      <div class="row">
+        <strong>Evidence-Based 10-Stage Red Packet Lifecycle Timeline</strong>
+        <select id="tlSessionSelect" onchange="renderTimeline()"><option value="0">All Sessions</option></select>
+        <button class="btn" onclick="renderTimeline()">Rebuild</button>
+      </div>
+      <div class="muted">HTTP 200 OK alone never marks a claim as successful; each stage links directly to supporting packets.</div>
+    </div>
+    <div id="timelineContainer"></div>
+  </section>
+
+  <!-- 6. Session Comparison -->
+  <section id="s-compare" class="screen">
+    <div class="card">
+      <div class="row">
+        <select id="cmpSessionA"></select>
+        <span>vs</span>
+        <select id="cmpSessionB"></select>
+        <button class="btn" onclick="runCompare()">Compare Sessions</button>
+      </div>
+      <div id="compareResult" class="muted">Compare an idle room capture against a Red Packet Rain capture to isolate the exact new endpoints, protocols, and commands.</div>
+    </div>
+  </section>
+
+  <!-- 7. APK Explorer -->
+  <section id="s-apk" class="screen">
+    <div class="card">
+      <div class="row">
+        <input id="apkSearch" type="text" placeholder="Search APK manifest, JS bundles, proto refs, endpoints, classes..." oninput="renderApk()" />
+        <select id="apkCategory" onchange="renderApk()">
+          <option value="ALL">All Categories</option>
+          <option value="keyword_hit">Keyword Hits</option>
+          <option value="manifest_string">Manifest (AXML)</option>
+          <option value="protobuf_ref">Protobuf Refs</option>
+          <option value="endpoint_ref">Endpoints</option>
+          <option value="script_constant">Python Constants</option>
+          <option value="symbol_ref">Classes / Methods</option>
+          <option value="file_inventory">File Inventory</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table><thead><tr><th>File : Line</th><th>Category</th><th>Symbol</th><th>Snippet</th></tr></thead><tbody id="apkBody"></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 8. Protocol Catalogue -->
+  <section id="s-catalogue" class="screen">
+    <div class="card">
+      <strong>Add Protocol / Endpoint Observation</strong>
+      <div class="row" style="margin-top:8px;">
+        <input id="catProto" type="text" placeholder="Protocol (HTTP/WS/KCP/TLS)" />
+        <input id="catSvc" type="text" placeholder="Service ID" />
+        <input id="catCmd" type="text" placeholder="Command ID" />
+        <input id="catEvt" type="text" placeholder="Event ID" />
+      </div>
+      <div class="row">
+        <input id="catEndpoint" type="text" placeholder="Endpoint / Route" />
+        <input id="catLabel" type="text" placeholder="Observation Label" />
+        <select id="catConf">
+          <option value="observed">observed</option>
+          <option value="correlated">correlated</option>
+          <option value="inferred" selected>inferred</option>
+          <option value="unknown">unknown</option>
+        </select>
+        <button class="btn" onclick="addCatalogue()">Save Entry</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="table-wrap">
+        <table><thead><tr><th>Protocol</th><th>Svc / Cmd / Evt</th><th>Endpoint</th><th>Label</th><th>Confidence</th><th>Source</th></tr></thead><tbody id="catBody"></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9. Evidence Mapping -->
+  <section id="s-mappings" class="screen">
+    <div class="card">
+      <strong>Manual Cross-Reference Mapping</strong>
+      <div class="row" style="margin-top:8px;">
+        <select id="mapType">
+          <option value="packet_to_apk">Packet -&gt; APK Resource</option>
+          <option value="cmd_to_id">Command -&gt; Identifier</option>
+          <option value="event_to_handler">Event -&gt; Handler Ref</option>
+          <option value="pb_field_to_value">Protobuf Field -&gt; Value</option>
+          <option value="stage_to_evidence">Lifecycle Stage -&gt; Evidence</option>
+        </select>
+        <input id="mapSrcId" type="text" placeholder="Source ID (e.g. Packet #4)" />
+        <input id="mapTgtId" type="text" placeholder="Target Ref (e.g. room_rain.js:142)" />
+      </div>
+      <div class="row">
+        <select id="mapStage">
+          <option value="">-- Optional Lifecycle Stage --</option>
+          <option>1. Announcement</option><option>2. Countdown</option><option>3. Activation</option>
+          <option>4. Availability</option><option>5. Claim-related activity</option><option>6. Server response</option>
+          <option>7. Result notification</option><option>8. Reward notification</option>
+          <option>9. Balance or leaderboard update</option><option>10. Expiration</option>
+        </select>
+        <select id="mapConf">
+          <option value="observed">observed</option>
+          <option value="correlated">correlated</option>
+          <option value="inferred" selected>inferred</option>
+          <option value="unknown">unknown</option>
+        </select>
+        <input id="mapNotes" type="text" placeholder="Notes / Evidence justification" />
+        <button class="btn" onclick="addMapping()">Link Evidence</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="table-wrap">
+        <table><thead><tr><th>Type</th><th>Source -&gt; Target</th><th>Stage</th><th>Confidence</th><th>Provenance</th><th>Notes</th></tr></thead><tbody id="mapBody"></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 10. Export Reports & Live PCAP -->
+  <section id="s-export" class="screen">
+    <div class="card">
+      <strong>Export Live .PCAP or Research Reports</strong>
+      <div class="row" style="margin-top:10px;">
+        <button class="btn green" onclick="N.exportLivePcap()">Download Live .PCAP (Wireshark)</button>
+      </div>
+      <div class="row">
+        <button class="btn" onclick="previewExp('markdown')">Preview Markdown</button>
+        <button class="btn" onclick="previewExp('json')">Preview JSON</button>
+        <button class="btn" onclick="previewExp('csv')">Preview CSV</button>
+        <button class="btn" onclick="previewExp('html')">Preview HTML</button>
+      </div>
+      <div class="row">
+        <button class="btn gold" onclick="saveExp('markdown')">Save .MD</button>
+        <button class="btn gold" onclick="saveExp('json')">Save .JSON</button>
+        <button class="btn gold" onclick="saveExp('csv')">Save .CSV</button>
+        <button class="btn gold" onclick="saveExp('html')">Save .HTML</button>
+      </div>
+      <pre id="exportPreview">Click any Preview button above to inspect the generated report.</pre>
+    </div>
+  </section>
+</main>
+
+<div id="pktModal" class="modal" onclick="if(event.target===this)this.classList.remove('open')">
+  <div class="modal-box">
+    <div class="row" style="justify-content:space-between;">
+      <strong id="pktModalTitle">Packet Detail</strong>
+      <div>
+        <button class="btn ghost" onclick="sendToProtobuf()">Open in Protobuf Explorer</button>
+        <button class="btn red" onclick="document.getElementById('pktModal').classList.remove('open')">Close</button>
+      </div>
+    </div>
+    <pre id="pktModalMeta"></pre>
+    <strong>Decoded Payload</strong>
+    <pre id="pktModalDecoded"></pre>
+    <strong>Raw Hexadecimal Payload</strong>
+    <pre id="pktModalHex"></pre>
+  </div>
+</div>
+
+<script>
+const N = window.StudioNative;
+let currentModalHex = "";
+let isLiveRunning = false;
+
+function esc(s) {
+  return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+
+function syncCustomPkg() {
+  const v = document.getElementById('targetPkgSelect').value;
+  if (v !== 'CUSTOM') document.getElementById('customPkgInput').value = v;
+}
+
+function startLive() {
+  const pkg = document.getElementById('customPkgInput').value.trim() || 'com.wejoy.weplay';
+  const sess = document.getElementById('sessionNameInput').value.trim();
+  N.startLiveCapture(pkg, sess);
+}
+
+function stopLive() {
+  N.stopLiveCapture();
+}
+
+function toggleCapture() {
+  if (isLiveRunning) stopLive(); else startLive();
+}
+
+document.querySelectorAll('#navTabs button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#navTabs button').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    btn.classList.add('active');
+    const id = btn.dataset.s;
+    document.getElementById('s-' + id).classList.add('active');
+    refreshScreen(id);
+  });
+});
+
+function refreshScreen(id) {
+  if (id === 'dashboard') renderDashboard();
+  if (id === 'files') renderFiles();
+  if (id === 'packets') renderPackets();
+  if (id === 'timeline') renderTimeline();
+  if (id === 'compare') renderDashboard();
+  if (id === 'apk') renderApk();
+  if (id === 'catalogue') renderCatalogue();
+  if (id === 'mappings') renderMappings();
+}
+
+window.onNativeRefresh = function() {
+  renderDashboard();
+  const active = document.querySelector('#navTabs button.active')?.dataset?.s || 'dashboard';
+  if (active !== 'dashboard') refreshScreen(active);
+};
+
+// Auto-refresh while live capture is active
+setInterval(() => {
+  const active = document.querySelector('#navTabs button.active')?.dataset?.s || 'dashboard';
+  if (isLiveRunning || active === 'dashboard') {
+    renderDashboard();
+    if (isLiveRunning && active === 'packets') renderPackets();
+  }
+}, 2000);
+
+function importPrompt() {
+  const s = document.getElementById('sessionNameInput').value || 'Imported-1';
+  N.triggerImportFiles(s);
+}
+
+function loadDemo() {
+  N.loadOfflineDemo();
+  window.onNativeRefresh();
+}
+
+function resetAll() {
+  if (confirm('Clear all indexed sessions, packets, and mappings from local workspace?')) {
+    N.resetWorkspace();
+    window.onNativeRefresh();
+  }
+}
+
+function renderDashboard() {
+  const d = JSON.parse(N.getDashboard());
+  const l = d.live || {};
+  isLiveRunning = !!l.running;
+
+  const badge = document.getElementById('liveBadge');
+  const topBtn = document.getElementById('topCaptureBtn');
+  if (isLiveRunning) {
+    badge.textContent = `LIVE: ${l.live_packets || 0} pkts`;
+    badge.className = 'pill live';
+    topBtn.textContent = 'Stop Capture';
+    topBtn.className = 'btn red';
+  } else {
+    badge.textContent = 'IDLE';
+    badge.className = 'pill';
+    topBtn.textContent = 'Start Capture';
+    topBtn.className = 'btn green';
+  }
+  document.getElementById('liveStatusLine').textContent =
+    `${l.note || 'Ready'} | Active TCP flows: ${l.tcp_flows || 0} | Active UDP flows: ${l.udp_flows || 0}`;
+
+  const c = d.counts;
+  const items = [
+    ['Total Packets', c.packets], ['Live Pkts', l.live_packets || 0], ['Sessions', c.sessions],
+    ['Files/Captures', c.artifacts], ['APK Refs', c.apk_entries], ['Mappings', c.mappings]
+  ];
+  document.getElementById('dashStats').innerHTML = items.map(([k,v]) =>
+    `<div class="card"><div class="stat-lbl">${k}</div><div class="stat-val">${v}</div></div>`
+  ).join('');
+  document.getElementById('dashProtoBody').innerHTML = (d.by_protocol || []).map(p =>
+    `<tr><td>${esc(p.transport)}</td><td>${esc(p.app_protocol)}</td><td>${p.cnt}</td></tr>`
+  ).join('') || '<tr><td colspan="3" class="muted">Tap Start Live Capture above, then open WePlay to see every TCP/UDP/DNS/TLS/WS/KCP packet live.</td></tr>';
+
+  document.getElementById('dashHostsBody').innerHTML = (d.top_hosts || []).map(h =>
+    `<tr><td><code>${esc(h.dst)}</code></td><td>${h.cnt}</td></tr>`
+  ).join('') || '<tr><td colspan="2" class="muted">No outbound endpoints recorded yet.</td></tr>';
+
+  const curTl = document.getElementById('tlSessionSelect').value;
+  const opts = '<option value="0">All Sessions</option>' + (d.sessions || []).map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
+  document.getElementById('tlSessionSelect').innerHTML = opts;
+  if (curTl) document.getElementById('tlSessionSelect').value = curTl;
+
+  const curA = document.getElementById('cmpSessionA').value;
+  const curB = document.getElementById('cmpSessionB').value;
+  const sOpts = (d.sessions || []).map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
+  document.getElementById('cmpSessionA').innerHTML = sOpts;
+  document.getElementById('cmpSessionB').innerHTML = sOpts;
+  if (curA) document.getElementById('cmpSessionA').value = curA;
+  if (curB) document.getElementById('cmpSessionB').value = curB;
+}
+
+function renderFiles() {
+  const rows = JSON.parse(N.getArtifacts());
+  document.getElementById('filesBody').innerHTML = rows.map(a =>
+    `<tr><td>${a.id}</td><td>${esc(a.file_name)}</td><td>${esc(a.artifact_type)}</td><td>${a.size_bytes} B</td><td>${esc(a.status)}</td><td><code>${esc(a.summary_json)}</code></td></tr>`
+  ).join('') || '<tr><td colspan="6" class="muted">No files or live captures yet.</td></tr>';
+}
+
+function quickFilter(term) {
+  document.getElementById('pktSearch').value = term;
+  renderPackets();
+}
+
+function renderPackets() {
+  const q = document.getElementById('pktSearch').value;
+  const tr = document.getElementById('pktTransport').value;
+  const st = document.getElementById('pktStatus').value;
+  const rows = JSON.parse(N.getPackets(q, tr, st, 0, 300));
+  document.getElementById('packetsBody').innerHTML = rows.map(p => {
+    const ids = [p.service_id && ('S:' + p.service_id), p.command_id && ('C:' + p.command_id), p.event_id && ('E:' + p.event_id)].filter(Boolean).join(' ');
+    return `<tr style="cursor:pointer" onclick="openPacket(${p.id})">
+      <td>${p.id}</td>
+      <td>${esc((p.timestamp||'').replace('T',' ').slice(11,23))}</td>
+      <td>${esc(p.direction)}</td>
+      <td><strong>${esc(p.app_protocol)}</strong><div class="muted">${esc(p.transport)}</div></td>
+      <td>${esc(p.src)} &rarr; ${esc(p.dst)}</td>
+      <td>${esc(ids || '-')}</td>
+      <td>${p.payload_size}B</td>
+      <td><span class="tag t-${esc(p.decoder_status)}">${esc(p.decoder_status)}</span></td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="8" class="muted">No matching packets.</td></tr>';
+}
+
+function openPacket(id) {
+  const p = JSON.parse(N.getPacketDetail(id));
+  document.getElementById('pktModalTitle').textContent = `Packet #${p.id} (${p.transport} / ${p.app_protocol})`;
+  document.getElementById('pktModalMeta').textContent = JSON.stringify({
+    timestamp: p.timestamp, direction: p.direction, src: p.src, dst: p.dst,
+    service_id: p.service_id, command_id: p.command_id, event_id: p.event_id,
+    seq_num: p.seq_num, payload_size: p.payload_size, compression: p.compression, decoder_status: p.decoder_status
+  }, null, 2);
+  try {
+    document.getElementById('pktModalDecoded').textContent = JSON.stringify(JSON.parse(p.decoded_json || '{}'), null, 2);
+  } catch(e) {
+    document.getElementById('pktModalDecoded').textContent = p.decoded_json || '{}';
+  }
+  currentModalHex = p.raw_hex || '';
+  document.getElementById('pktModalHex').textContent = currentModalHex || '(empty)';
+  document.getElementById('pktModal').classList.add('open');
+}
+
+function sendToProtobuf() {
+  document.getElementById('pktModal').classList.remove('open');
+  document.querySelector('#navTabs button[data-s="protobuf"]').click();
+  document.getElementById('pbHexInput').value = currentModalHex;
+  if (currentModalHex) runProtobufDecode();
+}
+
+function runProtobufDecode() {
+  const hex = document.getElementById('pbHexInput').value;
+  const res = JSON.parse(N.decodeRawHexProtobuf(hex));
+  document.getElementById('pbOutput').textContent = JSON.stringify(res, null, 2);
+}
+
+function renderTimeline() {
+  const sid = parseInt(document.getElementById('tlSessionSelect').value || '0', 10);
+  const stages = JSON.parse(N.getTimeline(sid));
+  document.getElementById('timelineContainer').innerHTML = stages.map(st => {
+    const pktsHtml = (st.packets || []).map(p =>
+      `<div style="margin-top:6px;padding:6px;background:#0b1220;border-radius:6px;cursor:pointer" onclick="openPacket(${p.packet_id})">
+        <span class="tag t-${esc(p.confidence)}">${esc(p.confidence)}</span>
+        <strong>Packet #${p.packet_id}</strong> [${esc(p.app_protocol)}] ${esc(p.timestamp)} | S:${esc(p.service_id)} C:${esc(p.command_id)} E:${esc(p.event_id)}
+        <div class="muted">${esc(p.note)}</div>
+      </div>`
+    ).join('');
+    return `<div class="stage-card s-${esc(st.status)}">
+      <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+        <strong>${esc(st.stage)}</strong>
+        <span class="tag t-${esc(st.status)}">${esc(st.status)} (${st.evidence_count})</span>
+      </div>
+      ${pktsHtml || '<div class="muted">Not present in captured/imported evidence.</div>'}
+    </div>`;
+  }).join('');
+}
+
+function runCompare() {
+  const a = parseInt(document.getElementById('cmpSessionA').value || '0', 10);
+  const b = parseInt(document.getElementById('cmpSessionB').value || '0', 10);
+  if (!a || !b) return;
+  const d = JSON.parse(N.compareSessions(a, b));
+  const pRows = (d.pattern_diff || []).map(r =>
+    `<tr><td><code>${esc(r.signature)}</code></td><td>${r.count_a}</td><td>${r.count_b}</td><td>${r.delta}</td><td>${esc(r.status)}</td></tr>`
+  ).join('');
+  const sRows = (d.stage_diff || []).map(r =>
+    `<tr><td>${esc(r.stage)}</td><td>${esc(r.session_a_status)} (${r.session_a_count})</td><td>${esc(r.session_b_status)} (${r.session_b_count})</td></tr>`
+  ).join('');
+  document.getElementById('compareResult').innerHTML = `
+    <div class="muted" style="margin-bottom:8px;">Session A: ${d.session_a_packets} packets | Session B: ${d.session_b_packets} packets</div>
+    <strong>Protocol &amp; Command Pattern Diff</strong>
+    <div class="table-wrap" style="margin:6px 0 12px;"><table><thead><tr><th>Signature</th><th>A</th><th>B</th><th>Delta</th><th>Status</th></tr></thead><tbody>${pRows}</tbody></table></div>
+    <strong>Lifecycle Stage Coverage Diff</strong>
+    <div class="table-wrap" style="margin-top:6px;"><table><thead><tr><th>Stage</th><th>Session A</th><th>Session B</th></tr></thead><tbody>${sRows}</tbody></table></div>
+  `;
+}
+
+function renderApk() {
+  const q = document.getElementById('apkSearch').value;
+  const c = document.getElementById('apkCategory').value;
+  const rows = JSON.parse(N.searchApkEntries(q, c));
+  document.getElementById('apkBody').innerHTML = rows.map(r =>
+    `<tr><td><code>${esc(r.internal_path)}:${r.line_num}</code></td><td>${esc(r.category)}</td><td><strong>${esc(r.symbol)}</strong></td><td>${esc(r.snippet)}</td></tr>`
+  ).join('') || '<tr><td colspan="4" class="muted">No APK or script entries indexed yet.</td></tr>';
+}
+
+function renderCatalogue() {
+  const rows = JSON.parse(N.getCatalogue());
+  document.getElementById('catBody').innerHTML = rows.map(c =>
+    `<tr><td>${esc(c.protocol)}</td><td>S:${esc(c.service_id)} C:${esc(c.command_id)} E:${esc(c.event_id)}</td><td><code>${esc(c.endpoint)}</code></td><td>${esc(c.label)}</td><td><span class="tag t-${esc(c.confidence)}">${esc(c.confidence)}</span></td><td>${esc(c.source_ref)}</td></tr>`
+  ).join('') || '<tr><td colspan="6" class="muted">No catalogue entries yet.</td></tr>';
+}
+
+function addCatalogue() {
+  N.addCatalogueJson(JSON.stringify({
+    protocol: document.getElementById('catProto').value,
+    service_id: document.getElementById('catSvc').value,
+    command_id: document.getElementById('catCmd').value,
+    event_id: document.getElementById('catEvt').value,
+    endpoint: document.getElementById('catEndpoint').value,
+    label: document.getElementById('catLabel').value,
+    confidence: document.getElementById('catConf').value,
+    source_ref: 'researcher_manual'
+  }));
+  renderCatalogue();
+}
+
+function renderMappings() {
+  const rows = JSON.parse(N.getMappings());
+  document.getElementById('mapBody').innerHTML = rows.map(m =>
+    `<tr><td>${esc(m.mapping_type)}</td><td>${esc(m.source_id)} &rarr; ${esc(m.target_id)}</td><td>${esc(m.lifecycle_stage)}</td><td><span class="tag t-${esc(m.confidence)}">${esc(m.confidence)}</span></td><td>${esc(m.provenance)}</td><td>${esc(m.notes)}</td></tr>`
+  ).join('') || '<tr><td colspan="6" class="muted">No manual cross-references yet.</td></tr>';
+}
+
+function addMapping() {
+  N.addMappingJson(JSON.stringify({
+    mapping_type: document.getElementById('mapType').value,
+    source_kind: 'evidence',
+    source_id: document.getElementById('mapSrcId').value,
+    target_kind: 'reference',
+    target_id: document.getElementById('mapTgtId').value,
+    lifecycle_stage: document.getElementById('mapStage').value,
+    confidence: document.getElementById('mapConf').value,
+    provenance: 'researcher_manual',
+    notes: document.getElementById('mapNotes').value
+  }));
+  renderMappings();
+}
+
+function previewExp(fmt) {
+  document.getElementById('exportPreview').textContent = N.previewReport(fmt);
+}
+
+function saveExp(fmt) {
+  N.saveReportToFile(fmt);
+}
+
+renderDashboard();
+</script>
+</body>
+</html>
