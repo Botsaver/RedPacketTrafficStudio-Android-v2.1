@@ -224,6 +224,26 @@ object PacketDecoders {
         }
     }
 
+    private fun decodeLengthPrefixedPbEnvelope(inner: ByteArray): JSONObject? {
+        if (inner.size < 8) return null
+        val frameLen = u32le(inner, 0).toInt()
+        val hdrLen = u32le(inner, 4).toInt()
+        if (frameLen < 4 || hdrLen < 0 || hdrLen > frameLen - 4 || 4 + frameLen > inner.size) return null
+        val hdrBytes = inner.copyOfRange(8, 8 + hdrLen)
+        val bodyBytes = inner.copyOfRange(8 + hdrLen, 4 + frameLen)
+        val hdrPb = ProtobufWireDecoder.decodeWire(hdrBytes)
+        if (!hdrPb.optBoolean("complete")) return null
+        val bodyDec = if (bodyBytes.isNotEmpty()) ProtobufWireDecoder.decodeGenericBody(bodyBytes) else JSONObject().put("format", "empty")
+        return JSONObject().apply {
+            put("format", "envelope_protobuf")
+            put("frame_len", frameLen)
+            put("hdr_len", hdrLen)
+            put("body_len", bodyBytes.size)
+            put("header_pb", hdrPb)
+            put("body_decoded", bodyDec)
+        }
+    }
+
     fun parseKcp(payload: ByteArray): JSONObject? {
         if (payload.size < 24) return null
         val conv = u32le(payload, 0)
@@ -236,6 +256,7 @@ object PacketDecoders {
         val length = u32le(payload, 20).toInt()
         if (cmd !in 81..84 || length < 0 || 24 + length > payload.size) return null
         val inner = payload.copyOfRange(24, 24 + length)
+        val env = if (cmd == 81 && inner.size >= 8) decodeLengthPrefixedPbEnvelope(inner) else null
         return JSONObject().apply {
             put("conv", "0x${conv.toString(16).uppercase(Locale.US).padStart(8, '0')}")
             put("kcp_cmd", cmd)
@@ -245,7 +266,7 @@ object PacketDecoders {
             put("sn", sn)
             put("una", una)
             put("kcp_len", length)
-            put("inner", ProtobufWireDecoder.decodeGenericBody(inner))
+            put("inner", env ?: ProtobufWireDecoder.decodeGenericBody(inner))
         }
     }
 
@@ -356,20 +377,28 @@ object PacketDecoders {
             }
         }
         if (status == "raw_only") {
-            val gen = ProtobufWireDecoder.decodeGenericBody(payload)
-            decoded = gen
-            comp = gen.optString("compression", "none")
-            val fmt = gen.optString("format", "binary")
-            when (fmt) {
-                "json", "text", "protobuf", "framed_protobuf", "framed_compressed" -> {
-                    appProto = "${transport}_${fmt.uppercase(Locale.US)}"
-                    status = "decoded"
+            // Try length-prefixed [4B frame_len LE][4B hdr_len LE][HeaderPB][BodyPB] envelope on ANY TCP or UDP port
+            val env = if (sport != 443 && dport != 443 && payload.size >= 8) decodeLengthPrefixedPbEnvelope(payload) else null
+            if (env != null) {
+                decoded = env
+                appProto = "${transport}_ENVELOPE_PB"
+                status = "decoded"
+            } else {
+                val gen = ProtobufWireDecoder.decodeGenericBody(payload)
+                decoded = gen
+                comp = gen.optString("compression", "none")
+                val fmt = gen.optString("format", "binary")
+                when (fmt) {
+                    "json", "text", "protobuf", "framed_protobuf", "framed_compressed" -> {
+                        appProto = "${transport}_${fmt.uppercase(Locale.US)}"
+                        status = "decoded"
+                    }
+                    "protobuf_partial" -> {
+                        appProto = "${transport}_PROTOBUF"
+                        status = "partial"
+                    }
+                    else -> { status = "undecodable" }
                 }
-                "protobuf_partial" -> {
-                    appProto = "${transport}_PROTOBUF"
-                    status = "partial"
-                }
-                else -> { status = "undecodable" }
             }
         }
 
@@ -381,6 +410,19 @@ object PacketDecoders {
             ?: decoded.optJSONObject("data")
             ?: decoded
         val ids = extractIds(idSource)
+        if (ids[0].isEmpty() && decoded.optString("format") == "envelope_protobuf") {
+            val hFields = decoded.optJSONObject("header_pb")?.optJSONArray("fields")
+            if (hFields != null) {
+                for (fi in 0 until hFields.length()) {
+                    val fo = hFields.optJSONObject(fi) ?: continue
+                    when (fo.optInt("field", 0)) {
+                        2 -> if (fo.has("value")) ids[0] = fo.optLong("value").toString()
+                        3 -> if (fo.has("value")) ids[1] = fo.optLong("value").toString()
+                        4 -> if (fo.has("value")) ids[3] = fo.optLong("value").toString()
+                    }
+                }
+            }
+        }
         val decodedStr = decoded.toString()
         val displayDst = if (knownHost.isNotEmpty() && direction == "outbound") "$knownHost ($dst)" else dst
         val displaySrc = if (knownHost.isNotEmpty() && direction == "inbound") "$knownHost ($src)" else src

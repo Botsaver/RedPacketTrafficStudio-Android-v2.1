@@ -97,10 +97,19 @@
         <input id="sessionNameInput" type="text" value="" placeholder="Session name (auto if blank)" />
       </div>
       <div class="row">
-        <button id="btnStartCap" class="btn green" onclick="startLive()">Start Live Capture</button>
+        <button id="btnStartCap" class="btn green" onclick="startLive()">Start Capture</button>
         <button id="btnStopCap" class="btn red" onclick="stopLive()">Stop Capture</button>
-        <button class="btn gold" onclick="N.exportLivePcap()">Export Live .PCAP</button>
-        <button class="btn ghost" onclick="importPrompt()">+ Import PCAP/HAR/JSON/HEX/APK</button>
+        <button class="btn gold" onclick="N.downloadDecodedJson()">Download All-Ports Sequence + Decoded (.JSON)</button>
+        <button class="btn" onclick="N.shareDecodedJson()">Share All-Ports (.JSON)</button>
+        <button class="btn gold" onclick="N.exportLivePcap()">Download .PCAP</button>
+        <button class="btn" onclick="N.shareLivePcap()">Share .PCAP</button>
+      </div>
+      <div class="row">
+        <button class="btn ghost" onclick="N.markEvent('RED_PACKET_CLICK')">+ Mark RedPacket</button>
+        <button class="btn ghost" onclick="N.markEvent('GIFT_CLICK')">+ Mark Gift</button>
+        <button class="btn ghost" onclick="N.markEvent('MESSAGE_SEND')">+ Mark Message</button>
+        <button class="btn ghost" onclick="copyDashboardSummary()">Copy Summary</button>
+        <button class="btn ghost" onclick="importPrompt()">+ Import Files / APK</button>
       </div>
       <div id="liveStatusLine" class="muted">Passive local VPN inspection only (no packet injection/replay; credentials redacted).</div>
     </div>
@@ -115,9 +124,16 @@
     </div>
 
     <div class="card">
-      <strong>Top Contacted Endpoints / Hosts</strong>
+      <strong>Decoded KCP Service / Command Breakdown (Red Packets, Gifts, Messages)</strong>
       <div class="table-wrap" style="margin-top:8px;">
-        <table><thead><tr><th>Destination Host / IP:Port</th><th>Packets</th></tr></thead><tbody id="dashHostsBody"></tbody></table>
+        <table><thead><tr><th>Dir</th><th>SVC (f2)</th><th>CMD (f3)</th><th>Count</th><th>Size Range</th></tr></thead><tbody id="dashCmdBody"></tbody></table>
+      </div>
+    </div>
+
+    <div class="card">
+      <strong>All Active Ports &amp; Endpoints (Every TCP &amp; UDP Port)</strong>
+      <div class="table-wrap" style="margin-top:8px;">
+        <table><thead><tr><th>Transport</th><th>Protocol</th><th>Remote Host / IP:Port</th><th>Pkts</th><th>Bytes</th></tr></thead><tbody id="dashHostsBody"></tbody></table>
       </div>
     </div>
 
@@ -153,12 +169,15 @@
           <option value="TCP">TCP (All)</option>
           <option value="UDP">UDP (All)</option>
           <option value="DNS">DNS</option>
+          <option value="TCP_CONNECT">TCP Connections (Ports)</option>
           <option value="TLS_SNI">TLS SNI (Hosts)</option>
           <option value="TLS_ENCRYPTED">TLS Encrypted</option>
           <option value="HTTP">HTTP</option>
           <option value="HTTPS_HAR">HTTPS (HAR)</option>
           <option value="WEBSOCKET">WebSocket</option>
-          <option value="KCP">KCP</option>
+          <option value="KCP_MSG">KCP Decoded Messages</option>
+          <option value="USER_MARKER">User Click Markers</option>
+          <option value="KCP">KCP (Raw)</option>
           <option value="PROTOBUF">Protobuf</option>
         </select>
         <select id="pktStatus" onchange="renderPackets()">
@@ -168,6 +187,10 @@
           <option value="partial">Partial</option>
           <option value="encrypted">Encrypted</option>
           <option value="undecodable">Undecodable</option>
+        </select>
+        <select id="pktOrder" onchange="renderPackets()">
+          <option value="ASC">Sequence: Oldest -&gt; Newest</option>
+          <option value="DESC" selected>Latest First</option>
         </select>
         <button class="btn" onclick="renderPackets()">Refresh</button>
       </div>
@@ -199,6 +222,8 @@
       </div>
       <div class="row">
         <button class="btn" onclick="runProtobufDecode()">Decode Wire Format</button>
+        <button class="btn ghost" onclick="copyProtobufOutput()">Copy Output</button>
+        <button class="btn ghost" onclick="shareProtobufOutput()">Share</button>
         <button class="btn ghost" onclick="document.getElementById('pbHexInput').value='08904e120f7265645f7061636b65745f64726f70180a';runProtobufDecode();">Try Sample Hex</button>
       </div>
       <pre id="pbOutput">Decoded protobuf wire tree will appear here...</pre>
@@ -212,6 +237,8 @@
         <strong>Evidence-Based 10-Stage Red Packet Lifecycle Timeline</strong>
         <select id="tlSessionSelect" onchange="renderTimeline()"><option value="0">All Sessions</option></select>
         <button class="btn" onclick="renderTimeline()">Rebuild</button>
+        <button class="btn ghost" onclick="copyTimeline()">Copy Timeline</button>
+        <button class="btn ghost" onclick="shareTimeline()">Share</button>
       </div>
       <div class="muted">HTTP 200 OK alone never marks a claim as successful; each stage links directly to supporting packets.</div>
     </div>
@@ -327,7 +354,10 @@
     <div class="card">
       <strong>Export Live .PCAP or Research Reports</strong>
       <div class="row" style="margin-top:10px;">
-        <button class="btn green" onclick="N.exportLivePcap()">Download Live .PCAP (Wireshark)</button>
+        <button class="btn green" onclick="N.exportLivePcap()">Save Live .PCAP</button>
+        <button class="btn" onclick="N.shareLivePcap()">Share Live .PCAP</button>
+        <button class="btn ghost" onclick="copyExportPreview()">Copy Report</button>
+        <button class="btn ghost" onclick="shareExportPreview()">Share Report</button>
       </div>
       <div class="row">
         <button class="btn" onclick="previewExp('markdown')">Preview Markdown</button>
@@ -336,10 +366,17 @@
         <button class="btn" onclick="previewExp('html')">Preview HTML</button>
       </div>
       <div class="row">
-        <button class="btn gold" onclick="saveExp('markdown')">Save .MD</button>
-        <button class="btn gold" onclick="saveExp('json')">Save .JSON</button>
-        <button class="btn gold" onclick="saveExp('csv')">Save .CSV</button>
-        <button class="btn gold" onclick="saveExp('html')">Save .HTML</button>
+        <button class="btn green" onclick="N.downloadDecodedJson()">Download ALL Decoded KCP + Events (.JSON)</button>
+        <button class="btn" onclick="N.shareDecodedJson()">Share ALL Decoded (.JSON)</button>
+      </div>
+      <div class="row">
+        <button class="btn gold" onclick="N.downloadAllJsonl()">Download ALL Raw Packets (.JSONL - Zero Limit)</button>
+        <button class="btn" onclick="N.shareAllJsonl()">Share ALL (.JSONL)</button>
+      </div>
+      <div class="row">
+        <button class="btn ghost" onclick="saveExp('markdown')">Save .MD</button>
+        <button class="btn ghost" onclick="saveExp('csv')">Save .CSV</button>
+        <button class="btn ghost" onclick="saveExp('html')">Save .HTML</button>
       </div>
       <pre id="exportPreview">Click any Preview button above to inspect the generated report.</pre>
     </div>
@@ -351,7 +388,9 @@
     <div class="row" style="justify-content:space-between;">
       <strong id="pktModalTitle">Packet Detail</strong>
       <div>
-        <button class="btn ghost" onclick="sendToProtobuf()">Open in Protobuf Explorer</button>
+        <button class="btn green" onclick="copyCurrentPacket()">Copy</button>
+        <button class="btn" onclick="shareCurrentPacket()">Share</button>
+        <button class="btn ghost" onclick="sendToProtobuf()">Protobuf</button>
         <button class="btn red" onclick="document.getElementById('pktModal').classList.remove('open')">Close</button>
       </div>
     </div>
@@ -464,12 +503,12 @@ function renderDashboard() {
     topBtn.className = 'btn green';
   }
   document.getElementById('liveStatusLine').textContent =
-    `${l.note || 'Ready'} | Active TCP flows: ${l.tcp_flows || 0} | Active UDP flows: ${l.udp_flows || 0}`;
+    `${l.note || 'Ready'} | TCP: ${l.tcp_flows || 0} | UDP: ${l.udp_flows || 0} | Dropped: ${l.dropped || 0} | Markers: ${l.markers || 0}`;
 
   const c = d.counts;
   const items = [
-    ['Total Packets', c.packets], ['Live Pkts', l.live_packets || 0], ['Sessions', c.sessions],
-    ['Files/Captures', c.artifacts], ['APK Refs', c.apk_entries], ['Mappings', c.mappings]
+    ['Total Records', c.packets], ['Decoded KCP Msgs', c.kcp_msgs || 0], ['Dropped', l.dropped || 0],
+    ['Click Markers', l.markers || 0], ['Sessions', c.sessions], ['APK Refs', c.apk_entries]
   ];
   document.getElementById('dashStats').innerHTML = items.map(([k,v]) =>
     `<div class="card"><div class="stat-lbl">${k}</div><div class="stat-val">${v}</div></div>`
@@ -478,9 +517,17 @@ function renderDashboard() {
     `<tr><td>${esc(p.transport)}</td><td>${esc(p.app_protocol)}</td><td>${p.cnt}</td></tr>`
   ).join('') || '<tr><td colspan="3" class="muted">Tap Start Live Capture above, then open WePlay to see every TCP/UDP/DNS/TLS/WS/KCP packet live.</td></tr>';
 
-  document.getElementById('dashHostsBody').innerHTML = (d.top_hosts || []).map(h =>
-    `<tr><td><code>${esc(h.dst)}</code></td><td>${h.cnt}</td></tr>`
-  ).join('') || '<tr><td colspan="2" class="muted">No outbound endpoints recorded yet.</td></tr>';
+  document.getElementById('dashCmdBody').innerHTML = (d.by_kcp_cmd || []).map(k =>
+    `<tr style="cursor:pointer" onclick="document.querySelector('#navTabs button[data-s=packets]').click();quickFilter('svc:${esc(k.service_id)} cmd:${esc(k.command_id)}')">
+      <td>${esc(k.direction)}</td><td><strong>${esc(k.service_id || '-')}</strong></td><td><strong>${esc(k.command_id || '-')}</strong></td><td>${k.cnt}</td><td>${k.min_b}-${k.max_b}B</td>
+    </tr>`
+  ).join('') || '<tr><td colspan="5" class="muted">No decoded KCP messages yet. Start capture and open WePlay.</td></tr>';
+
+  document.getElementById('dashHostsBody').innerHTML = (d.by_port || []).map(h =>
+    `<tr style="cursor:pointer" onclick="document.querySelector('#navTabs button[data-s=packets]').click();quickFilter('${esc(h.remote_endpoint).replace(/'/g,"")}')">
+      <td>${esc(h.transport)}</td><td><strong>${esc(h.app_protocol)}</strong></td><td><code>${esc(h.remote_endpoint)}</code></td><td>${h.pkts}</td><td>${h.total_bytes || 0}B</td>
+    </tr>`
+  ).join('') || '<tr><td colspan="5" class="muted">No endpoints recorded yet.</td></tr>';
 
   const curTl = document.getElementById('tlSessionSelect').value;
   const opts = '<option value="0">All Sessions</option>' + (d.sessions || []).map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
@@ -512,7 +559,8 @@ function renderPackets() {
   const q = document.getElementById('pktSearch').value;
   const tr = document.getElementById('pktTransport').value;
   const st = document.getElementById('pktStatus').value;
-  const rows = JSON.parse(N.getPackets(q, tr, st, 0, 300));
+  const ord = document.getElementById("pktOrder") ? document.getElementById("pktOrder").value : "DESC";
+  const rows = JSON.parse(N.getPacketsOrdered(q, tr, st, 0, 500, ord));
   document.getElementById('packetsBody').innerHTML = rows.map(p => {
     const ids = [p.service_id && ('S:' + p.service_id), p.command_id && ('C:' + p.command_id), p.event_id && ('E:' + p.event_id)].filter(Boolean).join(' ');
     return `<tr style="cursor:pointer" onclick="openPacket(${p.id})">
@@ -658,6 +706,72 @@ function previewExp(fmt) {
 
 function saveExp(fmt) {
   N.saveReportToFile(fmt);
+}
+
+
+function buildCurrentPacketBundle() {
+  const title = document.getElementById('pktModalTitle').textContent;
+  const meta = document.getElementById('pktModalMeta').textContent;
+  const dec = document.getElementById('pktModalDecoded').textContent;
+  const hex = document.getElementById('pktModalHex').textContent;
+  return `${title}\n\n--- METADATA ---\n${meta}\n\n--- DECODED ---\n${dec}\n\n--- RAW HEX ---\n${hex}`;
+}
+
+function copyCurrentPacket() {
+  N.copyText('Packet Detail', buildCurrentPacketBundle());
+}
+
+function shareCurrentPacket() {
+  N.shareText(document.getElementById('pktModalTitle').textContent, buildCurrentPacketBundle());
+}
+
+function copyDashboardSummary() {
+  const d = JSON.parse(N.getDashboard());
+  const txt = JSON.stringify({
+    counts: d.counts,
+    live: d.live,
+    by_protocol: d.by_protocol,
+    top_hosts: d.top_hosts
+  }, null, 2);
+  N.copyText('Traffic Summary', txt);
+}
+
+function copyProtobufOutput() {
+  N.copyText('Protobuf Decoded', document.getElementById('pbOutput').textContent);
+}
+
+function shareProtobufOutput() {
+  N.shareText('Protobuf Wire Decode', document.getElementById('pbOutput').textContent);
+}
+
+function copyTimeline() {
+  const sid = parseInt(document.getElementById('tlSessionSelect').value || '0', 10);
+  N.copyText('Red Packet Timeline', JSON.stringify(JSON.parse(N.getTimeline(sid)), null, 2));
+}
+
+function shareTimeline() {
+  const sid = parseInt(document.getElementById('tlSessionSelect').value || '0', 10);
+  N.shareText('Red Packet Lifecycle Timeline', JSON.stringify(JSON.parse(N.getTimeline(sid)), null, 2));
+}
+
+let lastExportFormat = 'markdown';
+const _origPreviewExp = previewExp;
+previewExp = function(fmt) {
+  lastExportFormat = fmt;
+  _origPreviewExp(fmt);
+};
+
+function copyExportPreview() {
+  let txt = document.getElementById('exportPreview').textContent;
+  if (!txt || txt.startsWith('Click any Preview')) {
+    txt = N.previewReport(lastExportFormat);
+    document.getElementById('exportPreview').textContent = txt;
+  }
+  N.copyText('Research Report', txt);
+}
+
+function shareExportPreview() {
+  N.shareReport(lastExportFormat);
 }
 
 renderDashboard();

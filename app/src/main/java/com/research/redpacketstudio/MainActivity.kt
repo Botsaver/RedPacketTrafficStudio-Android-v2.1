@@ -2,6 +2,9 @@ package com.research.redpacketstudio
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -16,6 +19,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -32,6 +36,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingTargetPackage: String = "com.wejoy.weplay"
     private var pendingExportContent: String = ""
     private var pendingExportPcapFile: File? = null
+    private var pendingStreamMode: String = ""
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -66,19 +71,22 @@ class MainActivity : AppCompatActivity() {
     ) { uri: Uri? ->
         if (uri == null) return@registerForActivityResult
         val pcapFile = pendingExportPcapFile
+        val streamMode = pendingStreamMode
         val content = pendingExportContent
         pendingExportPcapFile = null
+        pendingStreamMode = ""
         ioExecutor.execute {
             try {
                 contentResolver.openOutputStream(uri)?.use { out ->
-                    if (pcapFile != null && pcapFile.exists()) {
-                        pcapFile.inputStream().use { it.copyTo(out) }
-                    } else {
-                        out.write(content.toByteArray(StandardCharsets.UTF_8))
+                    when {
+                        pcapFile != null && pcapFile.exists() -> pcapFile.inputStream().use { it.copyTo(out) }
+                        streamMode == "decoded_json" -> AnalysisEngine.streamDecodedCaptureJson(db, out)
+                        streamMode == "all_jsonl" -> AnalysisEngine.streamAllPacketsJsonl(db, out)
+                        else -> out.write(content.toByteArray(StandardCharsets.UTF_8))
                     }
                 }
                 runOnUiThread {
-                    Toast.makeText(this, "Saved cleanly", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Downloaded & saved cleanly", Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -150,15 +158,33 @@ class MainActivity : AppCompatActivity() {
         }, 500)
     }
 
-    fun launchPcapExporter() {
-        val path = TrafficCaptureVpnService.currentPcapPath
-        if (path.isBlank()) {
-            Toast.makeText(this, "No live PCAP captured yet", Toast.LENGTH_SHORT).show()
-            return
+    private fun resolveLatestPcapFile(): File? {
+        val memPath = TrafficCaptureVpnService.currentPcapPath
+        if (memPath.isNotBlank()) {
+            val f = File(memPath)
+            if (f.exists() && f.length() > 0L) return f
         }
-        val f = File(path)
-        if (!f.exists()) {
-            Toast.makeText(this, "PCAP file not found", Toast.LENGTH_SHORT).show()
+        try {
+            val arr = db.queryToJsonArray(
+                "SELECT original_uri FROM artifacts WHERE artifact_type = 'live_pcap' ORDER BY id DESC LIMIT 5"
+            )
+            for (i in 0 until arr.length()) {
+                val p = arr.getJSONObject(i).optString("original_uri", "")
+                if (p.isNotBlank()) {
+                    val f = File(p)
+                    if (f.exists() && f.length() > 0L) return f
+                }
+            }
+        } catch (_: Exception) {}
+        val dir = getExternalFilesDir(null) ?: filesDir
+        return dir.listFiles { file -> file.name.endsWith(".pcap") && file.length() > 0L }
+            ?.maxByOrNull { it.lastModified() }
+    }
+
+    fun launchPcapExporter() {
+        val f = resolveLatestPcapFile()
+        if (f == null) {
+            Toast.makeText(this, "No saved PCAP file found on device", Toast.LENGTH_SHORT).show()
             return
         }
         pendingExportPcapFile = f
@@ -172,8 +198,51 @@ class MainActivity : AppCompatActivity() {
 
     fun launchReportExporter(fileName: String, content: String) {
         pendingExportPcapFile = null
+        pendingStreamMode = ""
         pendingExportContent = content
         createReportLauncher.launch(fileName)
+    }
+
+    fun launchStreamExporter(mode: String, fileName: String) {
+        pendingExportPcapFile = null
+        pendingExportContent = ""
+        pendingStreamMode = mode
+        createReportLauncher.launch(fileName)
+    }
+
+    fun shareStreamedFile(mode: String, fileName: String) {
+        ioExecutor.execute {
+            try {
+                val outFile = File(cacheDir, fileName)
+                outFile.outputStream().use { out ->
+                    if (mode == "all_jsonl") AnalysisEngine.streamAllPacketsJsonl(db, out)
+                    else AnalysisEngine.streamDecodedCaptureJson(db, out)
+                }
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", outFile)
+                runOnUiThread {
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_SUBJECT, fileName)
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(intent, "Share $fileName"))
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(this, "Share error: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    fun sendEventMarker(label: String) {
+        val intent = Intent(this, TrafficCaptureVpnService::class.java).apply {
+            action = TrafficCaptureVpnService.ACTION_MARK_EVENT
+            putExtra(TrafficCaptureVpnService.EXTRA_MARKER_LABEL, label)
+        }
+        startService(intent)
+        Toast.makeText(this, "Marked: $label", Toast.LENGTH_SHORT).show()
     }
 
     private fun resolveDisplayName(uri: Uri): String {
@@ -282,4 +351,67 @@ class MainActivity : AppCompatActivity() {
         ioExecutor.shutdownNow()
         super.onDestroy()
     }
+
+    fun copyToClipboard(label: String, text: String) {
+        if (text.isBlank()) {
+            Toast.makeText(this, "Nothing to copy", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        // Keep clipboard payload safe from Android Binder TransactionTooLargeException
+        val safeText = if (text.length > 200_000) text.take(200_000) + "\n...[truncated for clipboard; use Share or Save for full file]" else text
+        cm.setPrimaryClip(ClipData.newPlainText(label, safeText))
+        Toast.makeText(this, "Copied (${safeText.length} chars)", Toast.LENGTH_SHORT).show()
+    }
+
+    fun shareTextContent(title: String, text: String, fallbackFileName: String = "red_packet_share.txt") {
+        if (text.isBlank()) {
+            Toast.makeText(this, "Nothing to share", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            if (text.length > 80_000) {
+                val outFile = File(cacheDir, fallbackFileName)
+                outFile.writeText(text, StandardCharsets.UTF_8)
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", outFile)
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, title)
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(Intent.createChooser(intent, title))
+            } else {
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, title)
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }
+                startActivity(Intent.createChooser(intent, title))
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Share error: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun shareLivePcapFile() {
+        val f = resolveLatestPcapFile()
+        if (f == null) {
+            Toast.makeText(this, "No saved PCAP file found on device", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", f)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/vnd.tcpdump.pcap"
+                putExtra(Intent.EXTRA_SUBJECT, f.name)
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "Share ${f.name}"))
+        } catch (e: Exception) {
+            Toast.makeText(this, "Share PCAP error: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
 }

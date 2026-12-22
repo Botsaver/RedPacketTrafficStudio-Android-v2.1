@@ -150,10 +150,11 @@ class ResearchDb(context: Context) : SQLiteOpenHelper(context, "red_packet_studi
     }
 
     @Synchronized
-    fun updateArtifactSummary(artifactId: Long, status: String, summaryJson: String) {
+    fun updateArtifactSummary(artifactId: Long, status: String, summaryJson: String, sizeBytes: Long = -1L) {
         val cv = ContentValues().apply {
             put("status", status)
             put("summary_json", summaryJson)
+            if (sizeBytes >= 0L) put("size_bytes", sizeBytes)
         }
         writableDatabase.update("artifacts", cv, "id = ?", arrayOf(artifactId.toString()))
     }

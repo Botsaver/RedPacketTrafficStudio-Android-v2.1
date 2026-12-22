@@ -56,4 +56,74 @@ class OfflineDecoderTest {
         assertEquals(44, tcp.size)
         assertEquals(6, tcp[9].toInt() and 0xFF)
     }
+
+    @Test
+    fun testKcpMultiSegmentAndReassembly() {
+        // Build a fragmented KCP message (frg=1 then frg=0) carrying a [frame_len][hdr_len][HeaderPB][BodyPB] envelope
+        val hdrPb = Redactor.hexToBytes("08e807101a18052009") // f1=1000, f2=26 (SVC), f3=5 (CMD), f4=9 (SEQ)
+        val bodyPb = Redactor.hexToBytes("08904e120f7265645f7061636b65745f64726f70") // f1=10000, f2="red_packet_drop"
+        val frameLen = 4 + hdrPb.size + bodyPb.size
+        val env = ByteArray(4 + frameLen)
+        env[0] = (frameLen and 0xFF).toByte()
+        env[4] = (hdrPb.size and 0xFF).toByte()
+        System.arraycopy(hdrPb, 0, env, 8, hdrPb.size)
+        System.arraycopy(bodyPb, 0, env, 8 + hdrPb.size, bodyPb.size)
+
+        val split = env.size / 2
+        val part1 = env.copyOfRange(0, split)
+        val part2 = env.copyOfRange(split, env.size)
+
+        fun kcpSeg(cmd: Int, frg: Int, sn: Int, payload: ByteArray): ByteArray {
+            val out = ByteArray(24 + payload.size)
+            out[0] = 0x3E; out[1] = 0x1B; out[2] = 0xC6.toByte(); out[3] = 0xA9.toByte()
+            out[4] = cmd.toByte()
+            out[5] = frg.toByte()
+            out[12] = (sn and 0xFF).toByte()
+            out[20] = (payload.size and 0xFF).toByte()
+            System.arraycopy(payload, 0, out, 24, payload.size)
+            return out
+        }
+
+        // Pack ACK + Frag 1 in one UDP datagram, then Frag 0 in second datagram
+        val ack = kcpSeg(82, 0, 1, ByteArray(0))
+        val f1 = kcpSeg(81, 1, 10, part1)
+        val udp1 = ack + f1
+        val segs1 = KcpReassembler.parseAllKcpSegments(udp1)
+        assertEquals(2, segs1.size)
+
+        val reasm = KcpReassembler()
+        assertEquals(0, reasm.feedPushSegment("inbound", segs1[1]).size)
+
+        val f2 = kcpSeg(81, 0, 11, part2)
+        val segs2 = KcpReassembler.parseAllKcpSegments(f2)
+        val msgs = reasm.feedPushSegment("inbound", segs2[0])
+        assertEquals(1, msgs.size)
+        assertEquals("26", msgs[0].serviceId)
+        assertEquals("5", msgs[0].commandId)
+        assertEquals("9", msgs[0].seqNum)
+        assertTrue(msgs[0].extractedStrings.toString().contains("red_packet_drop"))
+    }
+
+
+    @Test
+    fun testAnyPortTcpEnvelopeDecode() {
+        val hdrPb = Redactor.hexToBytes("08e807102818652002") // f1=1000, f2=40, f3=101, f4=2
+        val bodyPb = Redactor.hexToBytes("120a7265645f7061636b6574") // f2="red_packet"
+        val frameLen = 4 + hdrPb.size + bodyPb.size
+        val env = ByteArray(4 + frameLen)
+        env[0] = (frameLen and 0xFF).toByte()
+        env[4] = (hdrPb.size and 0xFF).toByte()
+        System.arraycopy(hdrPb, 0, env, 8, hdrPb.size)
+        System.arraycopy(bodyPb, 0, env, 8 + hdrPb.size, bodyPb.size)
+
+        val rec = PacketDecoders.decodeLiveTransportPayload(
+            1L, 1L, 1, 1700000000000L, "inbound", "TCP",
+            "140.245.29.43:8000", "10.8.0.2:55000", 8000, 55000, "1", env
+        )
+        assertEquals("TCP_ENVELOPE_PB", rec.appProtocol)
+        assertEquals("40", rec.serviceId)
+        assertEquals("101", rec.commandId)
+        assertEquals("decoded", rec.decoderStatus)
+    }
+
 }

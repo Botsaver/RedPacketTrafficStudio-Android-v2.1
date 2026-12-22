@@ -57,7 +57,10 @@ class StudioBridge(
         db.queryToJsonArray("SELECT * FROM artifacts ORDER BY id DESC").toString()
 
     @JavascriptInterface
-    fun getPackets(query: String, transport: String, status: String, sessionId: Long, limit: Int): String {
+    fun getPackets(query: String, transport: String, status: String, sessionId: Long, limit: Int): String = getPacketsOrdered(query, transport, status, sessionId, limit, "DESC")
+
+    @JavascriptInterface
+    fun getPacketsOrdered(query: String, transport: String, status: String, sessionId: Long, limit: Int, orderDir: String): String {
         val where = mutableListOf<String>()
         val args = mutableListOf<String>()
         if (query.isNotBlank()) {
@@ -80,7 +83,7 @@ class StudioBridge(
         }
         val whereClause = if (where.isEmpty()) "" else "WHERE " + where.joinToString(" AND ")
         val cap = limit.coerceIn(1, 1000)
-        val sql = "SELECT id,artifact_id,session_id,packet_index,timestamp,direction,transport,app_protocol,src,dst,service_id,command_id,event_id,seq_num,payload_size,decoder_status,compression FROM packets $whereClause ORDER BY id DESC LIMIT $cap"
+        val sql = "SELECT id,artifact_id,session_id,packet_index,timestamp,direction,transport,app_protocol,src,dst,service_id,command_id,event_id,seq_num,payload_size,decoder_status,compression FROM packets $whereClause ORDER BY id ${if (orderDir.equals("ASC", true)) "ASC" else "DESC"} LIMIT $cap"
         return db.queryToJsonArray(sql, args.toTypedArray()).toString()
     }
 
@@ -178,7 +181,7 @@ class StudioBridge(
     fun saveReportToFile(format: String) {
         val content = AnalysisEngine.exportReport(db, format)
         val ext = when (format.lowercase(Locale.US)) {
-            "json" -> "json"
+            "json", "kcp_payloads" -> "json"
             "csv" -> "csv"
             "html" -> "html"
             else -> "md"
@@ -193,4 +196,76 @@ class StudioBridge(
         db.clearAll()
         return JSONObject().put("ok", true).toString()
     }
+
+    @JavascriptInterface
+    fun copyText(label: String, text: String) {
+        activity.runOnUiThread {
+            activity.copyToClipboard(label.ifBlank { "RedPacketStudio" }, text)
+        }
+    }
+
+    @JavascriptInterface
+    fun shareText(title: String, text: String) {
+        activity.runOnUiThread {
+            activity.shareTextContent(title.ifBlank { "Red Packet Traffic Report" }, text)
+        }
+    }
+
+    @JavascriptInterface
+    fun shareLivePcap() {
+        activity.runOnUiThread {
+            activity.shareLivePcapFile()
+        }
+    }
+
+    @JavascriptInterface
+    fun shareReport(format: String) {
+        val content = AnalysisEngine.exportReport(db, format)
+        val ext = when (format.lowercase(Locale.US)) {
+            "json", "kcp_payloads" -> "json"
+            "csv" -> "csv"
+            "html" -> "html"
+            else -> "md"
+        }
+        activity.runOnUiThread {
+            activity.shareTextContent("Red Packet Report (.$ext)", content, "red_packet_report.$ext")
+        }
+    }
+
+
+    @JavascriptInterface
+    fun downloadDecodedJson() {
+        activity.runOnUiThread {
+            activity.launchStreamExporter("decoded_json", "weplay_decoded_capture.json")
+        }
+    }
+
+    @JavascriptInterface
+    fun shareDecodedJson() {
+        activity.runOnUiThread {
+            activity.shareStreamedFile("decoded_json", "weplay_decoded_capture.json")
+        }
+    }
+
+    @JavascriptInterface
+    fun downloadAllJsonl() {
+        activity.runOnUiThread {
+            activity.launchStreamExporter("all_jsonl", "weplay_all_packets.jsonl")
+        }
+    }
+
+    @JavascriptInterface
+    fun shareAllJsonl() {
+        activity.runOnUiThread {
+            activity.shareStreamedFile("all_jsonl", "weplay_all_packets.jsonl")
+        }
+    }
+
+    @JavascriptInterface
+    fun markEvent(label: String) {
+        activity.runOnUiThread {
+            activity.sendEventMarker(label.ifBlank { "USER_CLICK" })
+        }
+    }
+
 }

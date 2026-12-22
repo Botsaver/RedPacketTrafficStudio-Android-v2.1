@@ -2,21 +2,25 @@ package com.research.redpacketstudio
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedWriter
+import java.io.OutputStream
+import java.io.OutputStreamWriter
+import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 object AnalysisEngine {
 
     val lifecycleStages = listOf(
-        "1. Announcement" to Regex("(?i)(announce|notice|broadcast|room[_\\s-]?notif|red[_\\s-]?packet[_\\s-]?rain|upcoming)"),
+        "1. Announcement" to Regex("(?i)(announce|notice|broadcast|room[_\\s-]?notif|red[_\\s-]?packet[_\\s-]?rain|hong[_\\s-]?bao|upcoming)"),
         "2. Countdown" to Regex("(?i)(countdown|count[_\\s-]?down|timer|remain|start[_\\s-]?in|prepare)"),
-        "3. Activation" to Regex("(?i)(activate|started|rain[_\\s-]?start|open|begin|spawn)"),
-        "4. Availability" to Regex("(?i)(available|drop|rain[_\\s-]?drop|packet[_\\s-]?list|active[_\\s-]?packet|spawned)"),
-        "5. Claim-related activity" to Regex("(?i)(claim|grab|snatch|open[_\\s-]?packet|click[_\\s-]?packet|take)"),
-        "6. Server response" to Regex("(?i)(http_kind\":\"response|\"status\":200|resp|ack|result_code)"),
-        "7. Result notification" to Regex("(?i)(claim[_\\s-]?result|grab[_\\s-]?result|settled|winner|empty|sold[_\\s-]?out|missed)"),
-        "8. Reward notification" to Regex("(?i)(reward|prize|coin|diamond|gold|bonus|awarded|amount)"),
-        "9. Balance or leaderboard update" to Regex("(?i)(balance|wallet|leaderboard|rank|ranking|top[_\\s-]?winner|score)"),
-        "10. Expiration" to Regex("(?i)(expire|expired|timeout|ended|finish|closed|rain[_\\s-]?end)")
+        "3. Activation" to Regex("(?i)(activate|started|rain[_\\s-]?start|spawn|drop[_\\s-]?start)"),
+        "4. Availability" to Regex("(?i)(available|rain[_\\s-]?drop|packet[_\\s-]?list|active[_\\s-]?packet|spawned|red[_\\s-]?packet)"),
+        "5. Claim-related activity" to Regex("(?i)(claim|grab|snatch|open[_\\s-]?packet|click[_\\s-]?packet|RED_PACKET_CLICK|GIFT_OR_MSG)"),
+        "6. Server response" to Regex("(?i)(\"http_kind\":\"response\"|\"status\":200|claim[_\\s-]?resp|result[_\\s-]?code)"),
+        "7. Result notification" to Regex("(?i)(claim[_\\s-]?result|grab[_\\s-]?result|settled|winner|sold[_\\s-]?out|missed|gift[_\\s-]?result)"),
+        "8. Reward notification" to Regex("(?i)(reward|prize|coin|diamond|gold|bonus|awarded|gift[_\\s-]?send|gift[_\\s-]?id)"),
+        "9. Balance or leaderboard update" to Regex("(?i)(balance|wallet|leaderboard|rank|ranking|top[_\\s-]?winner|wealth)"),
+        "10. Expiration" to Regex("(?i)(expire|expired|timeout|ended|finish|rain[_\\s-]?end)")
     )
 
     fun getDashboardStats(db: ResearchDb): JSONObject {
@@ -24,6 +28,7 @@ object AnalysisEngine {
         counts.put("sessions", db.queryToJsonArray("SELECT COUNT(*) AS c FROM sessions").getJSONObject(0).getInt("c"))
         counts.put("artifacts", db.queryToJsonArray("SELECT COUNT(*) AS c FROM artifacts").getJSONObject(0).getInt("c"))
         counts.put("packets", db.queryToJsonArray("SELECT COUNT(*) AS c FROM packets").getJSONObject(0).getInt("c"))
+        counts.put("kcp_msgs", db.queryToJsonArray("SELECT COUNT(*) AS c FROM packets WHERE app_protocol IN ('KCP_MSG','KCP') AND payload_size > 24").getJSONObject(0).getInt("c"))
         counts.put("apk_entries", db.queryToJsonArray("SELECT COUNT(*) AS c FROM apk_entries").getJSONObject(0).getInt("c"))
         counts.put("catalogue", db.queryToJsonArray("SELECT COUNT(*) AS c FROM protocol_catalogue").getJSONObject(0).getInt("c"))
         counts.put("mappings", db.queryToJsonArray("SELECT COUNT(*) AS c FROM evidence_mappings").getJSONObject(0).getInt("c"))
@@ -31,14 +36,33 @@ object AnalysisEngine {
         val byProto = db.queryToJsonArray(
             "SELECT transport, app_protocol, COUNT(*) AS cnt FROM packets GROUP BY transport, app_protocol ORDER BY cnt DESC"
         )
+        val byCmd = db.queryToJsonArray(
+            "SELECT direction, service_id, command_id, COUNT(*) AS cnt, MIN(payload_size) AS min_b, MAX(payload_size) AS max_b FROM packets WHERE app_protocol = 'KCP_MSG' GROUP BY direction, service_id, command_id ORDER BY cnt DESC LIMIT 40"
+        )
         val topHosts = db.queryToJsonArray(
-            "SELECT dst, COUNT(*) AS cnt FROM packets WHERE direction = 'outbound' AND dst != '' GROUP BY dst ORDER BY cnt DESC LIMIT 20"
+            "SELECT dst, COUNT(*) AS cnt FROM packets WHERE direction = 'outbound' AND dst != '' GROUP BY dst ORDER BY cnt DESC LIMIT 30"
+        )
+        val byPort = db.queryToJsonArray(
+            """
+            SELECT transport, app_protocol,
+                   CASE WHEN direction='outbound' THEN dst ELSE src END AS remote_endpoint,
+                   COUNT(*) AS pkts,
+                   SUM(payload_size) AS total_bytes
+            FROM packets
+            WHERE direction IN ('outbound','inbound')
+            GROUP BY transport, app_protocol, remote_endpoint
+            ORDER BY pkts DESC
+            LIMIT 60
+            """.trimIndent()
         )
         val liveState = JSONObject().apply {
             put("running", TrafficCaptureVpnService.isRunning.get())
             put("target", TrafficCaptureVpnService.currentTargetPkg)
             put("session", TrafficCaptureVpnService.currentSessionName)
             put("live_packets", TrafficCaptureVpnService.livePacketCounter.get())
+            put("kcp_decoded", TrafficCaptureVpnService.kcpDecodedCounter.get())
+            put("dropped", TrafficCaptureVpnService.droppedCounter.get())
+            put("markers", TrafficCaptureVpnService.markerCounter.get())
             put("tcp_flows", TrafficCaptureVpnService.activeTcpFlows.get())
             put("udp_flows", TrafficCaptureVpnService.activeUdpFlows.get())
             put("pcap_ready", TrafficCaptureVpnService.currentPcapPath.isNotEmpty())
@@ -47,7 +71,9 @@ object AnalysisEngine {
         return JSONObject().apply {
             put("counts", counts)
             put("by_protocol", byProto)
+            put("by_kcp_cmd", byCmd)
             put("top_hosts", topHosts)
+            put("by_port", byPort)
             put("live", liveState)
             put("sessions", db.queryToJsonArray("SELECT * FROM sessions ORDER BY id DESC"))
         }
@@ -55,9 +81,9 @@ object AnalysisEngine {
 
     fun buildTimeline(db: ResearchDb, sessionId: Long?): JSONArray {
         val sql = if (sessionId != null && sessionId > 0) {
-            "SELECT * FROM packets WHERE session_id = ? ORDER BY packet_index ASC LIMIT 2000"
+            "SELECT * FROM packets WHERE session_id = ? AND app_protocol NOT IN ('DNS','TLS_ENCRYPTED','QUIC_UDP') ORDER BY id ASC LIMIT 5000"
         } else {
-            "SELECT * FROM packets ORDER BY id ASC LIMIT 2000"
+            "SELECT * FROM packets WHERE app_protocol NOT IN ('DNS','TLS_ENCRYPTED','QUIC_UDP') ORDER BY id ASC LIMIT 5000"
         }
         val args = if (sessionId != null && sessionId > 0) arrayOf(sessionId.toString()) else emptyArray()
         val pkts = db.queryToJsonArray(sql, args)
@@ -68,12 +94,15 @@ object AnalysisEngine {
             val matches = JSONArray()
             for (i in 0 until pkts.length()) {
                 val p = pkts.getJSONObject(i)
+                val proto = p.optString("app_protocol", "")
+                // Skip empty 24B KCP ACKs
+                if (proto == "KCP" && p.optInt("payload_size", 0) <= 24) continue
                 val hay = p.optString("searchable_text", "")
                 if (regex.containsMatchIn(hay)) {
-                    var note = "Keyword match in packet payload/metadata"
-                    var conf = "correlated"
+                    var note = "Matched decoded packet payload"
+                    var conf = if (proto == "USER_MARKER") "observed" else "correlated"
                     if (stageName.startsWith("6.") && hay.contains("200")) {
-                        note = "Transport/HTTP OK observed; does NOT prove claim success without result/reward evidence"
+                        note = "HTTP/200 observed; does NOT prove claim success without result/reward evidence"
                         conf = "observed"
                     }
                     matches.put(JSONObject().apply {
@@ -81,7 +110,7 @@ object AnalysisEngine {
                         put("packet_index", p.optInt("packet_index"))
                         put("timestamp", p.optString("timestamp"))
                         put("transport", p.optString("transport"))
-                        put("app_protocol", p.optString("app_protocol"))
+                        put("app_protocol", proto)
                         put("service_id", p.optString("service_id"))
                         put("command_id", p.optString("command_id"))
                         put("event_id", p.optString("event_id"))
@@ -91,7 +120,7 @@ object AnalysisEngine {
                         put("note", note)
                         put("preview", hay.take(240))
                     })
-                    if (matches.length() >= 30) break
+                    if (matches.length() >= 40) break
                 }
             }
             val manualArr = JSONArray()
@@ -118,11 +147,11 @@ object AnalysisEngine {
     }
 
     fun compareSessions(db: ResearchDb, sessionA: Long, sessionB: Long): JSONObject {
-        val pktsA = db.queryToJsonArray("SELECT * FROM packets WHERE session_id = ? ORDER BY packet_index ASC", arrayOf(sessionA.toString()))
-        val pktsB = db.queryToJsonArray("SELECT * FROM packets WHERE session_id = ? ORDER BY packet_index ASC", arrayOf(sessionB.toString()))
+        val pktsA = db.queryToJsonArray("SELECT * FROM packets WHERE session_id = ? ORDER BY id ASC", arrayOf(sessionA.toString()))
+        val pktsB = db.queryToJsonArray("SELECT * FROM packets WHERE session_id = ? ORDER BY id ASC", arrayOf(sessionB.toString()))
 
         fun sig(p: JSONObject): String =
-            "${p.optString("transport")}|${p.optString("app_protocol")}|svc=${p.optString("service_id")}|cmd=${p.optString("command_id")}|evt=${p.optString("event_id")}"
+            "${p.optString("direction")}|${p.optString("app_protocol")}|svc=${p.optString("service_id")}|cmd=${p.optString("command_id")}|evt=${p.optString("event_id")}"
 
         val countA = mutableMapOf<String, Int>()
         val countB = mutableMapOf<String, Int>()
@@ -177,6 +206,112 @@ object AnalysisEngine {
         }
     }
 
+    /**
+     * Streams ALL captured packets as NDJSON (.jsonl) directly to disk with zero row cutoff and low RAM usage.
+     */
+    fun streamAllPacketsJsonl(db: ResearchDb, out: OutputStream) {
+        val writer = BufferedWriter(OutputStreamWriter(out, StandardCharsets.UTF_8))
+        val header = JSONObject().put("studio", "Red Packet Traffic Studio v3").put("stats", getDashboardStats(db))
+        writer.write(header.toString())
+        writer.newLine()
+        db.readableDatabase.rawQuery(
+            "SELECT id,artifact_id,session_id,packet_index,timestamp,direction,transport,app_protocol,src,dst,service_id,command_id,event_id,seq_num,payload_size,decoder_status,decoded_json,raw_hex FROM packets ORDER BY id ASC",
+            emptyArray()
+        ).use { c ->
+            val cols = c.columnNames
+            while (c.moveToNext()) {
+                val o = JSONObject()
+                for (i in cols.indices) {
+                    when (c.getType(i)) {
+                        android.database.Cursor.FIELD_TYPE_INTEGER -> o.put(cols[i], c.getLong(i))
+                        android.database.Cursor.FIELD_TYPE_FLOAT -> o.put(cols[i], c.getDouble(i))
+                        android.database.Cursor.FIELD_TYPE_STRING -> o.put(cols[i], c.getString(i))
+                    }
+                }
+                writer.write(o.toString())
+                writer.newLine()
+            }
+        }
+        writer.flush()
+    }
+
+    /**
+     * Exports ALL decoded KCP messages, click markers, HTTP/WS, DNS, TLS SNI, and per-second TLS bursts
+     * as a compact, upload-ready JSON file (no dropped KCP messages!).
+     */
+    fun streamDecodedCaptureJson(db: ResearchDb, out: OutputStream) {
+        val writer = BufferedWriter(OutputStreamWriter(out, StandardCharsets.UTF_8))
+        val stats = getDashboardStats(db)
+        val timeline = buildTimeline(db, null)
+        writer.write("{\n")
+        writer.write("\"studio\": \"Red Packet Traffic Research Studio v3.1\",\n")
+        writer.write("\"export_mode\": \"all_ports_sequence_and_decoded_payloads\",\n")
+        writer.write("\"stats\": ${stats},\n")
+        writer.write("\"timeline\": ${timeline},\n")
+
+        // 1. Complete chronological sequence across EVERY TCP & UDP port + click markers
+        writer.write("\"all_ports_sequence\": [\n")
+        var firstSeq = true
+        db.readableDatabase.rawQuery(
+            """
+            SELECT id,packet_index,timestamp,direction,transport,app_protocol,src,dst,
+                   service_id,command_id,event_id,seq_num,payload_size,decoder_status
+            FROM packets
+            ORDER BY id ASC
+            """.trimIndent(),
+            emptyArray()
+        ).use { c ->
+            val cols = c.columnNames
+            while (c.moveToNext()) {
+                val o = JSONObject()
+                for (i in cols.indices) {
+                    when (c.getType(i)) {
+                        android.database.Cursor.FIELD_TYPE_INTEGER -> o.put(cols[i], c.getLong(i))
+                        android.database.Cursor.FIELD_TYPE_FLOAT -> o.put(cols[i], c.getDouble(i))
+                        android.database.Cursor.FIELD_TYPE_STRING -> o.put(cols[i], c.getString(i))
+                    }
+                }
+                if (!firstSeq) writer.write(",\n")
+                firstSeq = false
+                writer.write(o.toString())
+            }
+        }
+        writer.write("\n],\n")
+
+        // 2. Full decoded payloads + raw hex for EVERY non-encrypted packet on ANY port (no port hardcoding)
+        writer.write("\"decoded_messages\": [\n")
+        var firstMsg = true
+        db.readableDatabase.rawQuery(
+            """
+            SELECT id,packet_index,timestamp,direction,transport,app_protocol,src,dst,
+                   service_id,command_id,event_id,seq_num,payload_size,decoder_status,decoded_json,raw_hex
+            FROM packets
+            WHERE app_protocol NOT IN ('TLS_ENCRYPTED','QUIC_UDP','TCP_CONNECT')
+              AND NOT (app_protocol = 'KCP' AND payload_size <= 24)
+              AND NOT ((src LIKE '%:443%' OR dst LIKE '%:443%' OR src LIKE '%:853%' OR dst LIKE '%:853%') AND app_protocol IN ('TCP','UDP','TCP_PROTOBUF','UDP_PROTOBUF','UDP_FRAMED_PROTOBUF'))
+            ORDER BY id ASC
+            """.trimIndent(),
+            emptyArray()
+        ).use { c ->
+            val cols = c.columnNames
+            while (c.moveToNext()) {
+                val o = JSONObject()
+                for (i in cols.indices) {
+                    when (c.getType(i)) {
+                        android.database.Cursor.FIELD_TYPE_INTEGER -> o.put(cols[i], c.getLong(i))
+                        android.database.Cursor.FIELD_TYPE_FLOAT -> o.put(cols[i], c.getDouble(i))
+                        android.database.Cursor.FIELD_TYPE_STRING -> o.put(cols[i], c.getString(i))
+                    }
+                }
+                if (!firstMsg) writer.write(",\n")
+                firstMsg = false
+                writer.write(o.toString())
+            }
+        }
+        writer.write("\n]\n}\n")
+        writer.flush()
+    }
+
     fun exportReport(db: ResearchDb, format: String): String {
         val stats = getDashboardStats(db)
         val artifacts = db.queryToJsonArray("SELECT * FROM artifacts ORDER BY id ASC")
@@ -186,15 +321,27 @@ object AnalysisEngine {
         val packets = db.queryToJsonArray("SELECT id,artifact_id,session_id,packet_index,timestamp,direction,transport,app_protocol,src,dst,service_id,command_id,event_id,seq_num,payload_size,decoder_status,compression FROM packets ORDER BY id ASC LIMIT 3000")
 
         return when (format.lowercase(Locale.US)) {
-            "json" -> JSONObject().apply {
-                put("studio", "Red Packet Traffic Research Studio")
-                put("stats", stats)
-                put("artifacts", artifacts)
-                put("timeline", timeline)
-                put("catalogue", catalogue)
-                put("mappings", mappings)
-                put("packets_index", packets)
-            }.toString(2)
+            "kcp_payloads", "decoded_capture" -> {
+                val baos = java.io.ByteArrayOutputStream()
+                streamDecodedCaptureJson(db, baos)
+                baos.toString("UTF-8")
+            }
+
+            "json" -> {
+                val decodedSample = db.queryToJsonArray(
+                    "SELECT id,packet_index,timestamp,direction,transport,app_protocol,src,dst,service_id,command_id,event_id,seq_num,payload_size,decoded_json,raw_hex FROM packets WHERE app_protocol IN ('KCP_MSG','USER_MARKER','HTTP','HTTP_JSON','WEBSOCKET','DNS','TLS_SNI') OR (app_protocol = 'KCP' AND payload_size > 24) ORDER BY id ASC LIMIT 1000"
+                )
+                JSONObject().apply {
+                    put("studio", "Red Packet Traffic Research Studio v3")
+                    put("stats", stats)
+                    put("artifacts", artifacts)
+                    put("timeline", timeline)
+                    put("catalogue", catalogue)
+                    put("mappings", mappings)
+                    put("decoded_payloads", decodedSample)
+                    put("packets_index", packets)
+                }.toString(2)
+            }
 
             "csv" -> {
                 val sb = StringBuilder()

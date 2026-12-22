@@ -11,8 +11,8 @@ android {
         applicationId = "com.research.redpacketstudio"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 6
+        versionName = "3.1.0"
     }
 
     buildTypes {
