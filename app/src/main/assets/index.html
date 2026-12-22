@@ -442,511 +442,308 @@
 </div>
 
 <script>
-const N = window.StudioNative;
+const N = window.StudioNative || {};
 let currentModalHex = "";
 let isLiveRunning = false;
+let lastRpTabData = null;
+let lastExportFormat = "markdown";
 
 function esc(s) {
   return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
 }
-
 function syncCustomPkg() {
-  const v = document.getElementById('targetPkgSelect').value;
-  if (v !== 'CUSTOM') document.getElementById('customPkgInput').value = v;
+  const v = document.getElementById("targetPkgSelect").value;
+  if (v !== "CUSTOM") document.getElementById("customPkgInput").value = v;
 }
-
 function startLive() {
-  const pkg = document.getElementById('customPkgInput').value.trim() || 'com.wejoy.weplay';
-  const sess = document.getElementById('sessionNameInput').value.trim();
-  N.startLiveCapture(pkg, sess);
+  const pkg = document.getElementById("customPkgInput").value.trim() || "com.wejoy.weplay";
+  const sess = document.getElementById("sessionNameInput").value.trim();
+  if (typeof N.startLiveCapture === "function") N.startLiveCapture(pkg, sess);
 }
-
 function stopLive() {
-  N.stopLiveCapture();
+  if (typeof N.stopLiveCapture === "function") N.stopLiveCapture();
 }
-
 function toggleCapture() {
   if (isLiveRunning) stopLive(); else startLive();
 }
-
-document.querySelectorAll('#navTabs button').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('#navTabs button').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-    btn.classList.add('active');
-    const id = btn.dataset.s;
-    document.getElementById('s-' + id).classList.add('active');
-    refreshScreen(id);
-  });
-});
-
-function refreshScreen(id) {
-  if (id === 'dashboard') renderDashboard();
-  if (id === 'redpacket') renderRedPacketTab();
-}
-let lastRpTabData = null;
-
-function renderRedPacketTab() {
-  const data = JSON.parse(N.getRedPacketTabData());
-  lastRpTabData = data;
-  document.getElementById('rpTabCount').textContent = `${data.event_count || 0} events | ${data.settlement_count || 0} settlements`;
-
-  const claims = data.claims || [];
-  document.getElementById('rpTabClaims').innerHTML = claims.length ? `<div class="card">
-    <strong>Submitted Claims (SVC=2, CMD=41)</strong>
-    ${claims.map((cl, idx) => `<div style="margin-top:8px;padding:8px;background:#0b1220;border-radius:6px;cursor:pointer" onclick="openPacket(${cl.packet_id})">
-      <span class="tag t-decoded">CLAIM #${idx+1}</span>
-      <strong>Tapped: ${cl.tapped_count} envelopes</strong> | <code>f41.f1 = ${cl.f1_flag}</code> | Room: ${cl.room_id} | UID: ${cl.my_uid} | ${esc((cl.timestamp||'').slice(11,23))}
-      <div class="muted" style="margin-top:4px;word-break:break-all;">Drop IDs: [${(cl.drop_ids||[]).join(', ')}]</div>
-    </div>`).join('')}
-  </div>` : '';
-
-  const settles = data.settlements || [];
-  document.getElementById('rpTabSettlements').innerHTML = settles.length ? settles.map((s, sIdx) => {
-    const myTxt = s.my_rank > 0
-      ? `<strong>You (UID ${s.my_uid}): <span style="color:#22c55e">${s.my_gold} Gold</span> (Rank #${s.my_rank} / ${s.total_participants})</strong>`
-      : `UID ${s.my_uid} not in list (${s.total_participants} participants)`;
-    const topRows = (s.top_winners || []).map(w =>
-      `<tr><td>#${w.rank}</td><td><code>${w.uid}</code></td><td><strong style="color:#f59e0b">${w.gold} Gold</strong></td></tr>`
-    ).join('');
-    const allCount = (s.all_participants || []).length;
-    return `<div class="card" style="border-color:#22c55e;">
-      <div class="row" style="justify-content:space-between;">
-        <strong style="cursor:pointer" onclick="openPacket(${s.packet_id})">Settlement #${sIdx+1} — Room ${s.room_id} | Pool: ${s.total_gold_pool} Gold | Sender: ${s.sender_uid}</strong>
-        <span class="pill">${esc((s.timestamp||'').slice(11,23))}</span>
-      </div>
-      <div style="margin-bottom:8px;">${myTxt} | Non-zero winners: ${s.nonzero_winners} / ${s.total_participants}</div>
-      <strong>Top 10 Winners</strong>
-      <div class="table-wrap" style="margin:6px 0 10px;">
-        <table><thead><tr><th>Rank</th><th>UID</th><th>Gold</th></tr></thead><tbody>${topRows}</tbody></table>
-      </div>
-      <div class="row">
-        <button class="btn ghost" onclick="toggleAllPlayers(${sIdx})">Show / Hide All ${allCount} Players</button>
-        <input id="rpPlayerSearch_${sIdx}" type="text" placeholder="Filter UID or Gold..." oninput="filterAllPlayers(${sIdx})" style="max-width:220px;" />
-      </div>
-      <div id="rpAllPlayersWrap_${sIdx}" style="display:none;max-height:320px;overflow-y:auto;" class="table-wrap">
-        <table><thead><tr><th>Server Index</th><th>UID</th><th>Gold Won</th></tr></thead><tbody id="rpAllPlayersBody_${sIdx}"></tbody></table>
-      </div>
-    </div>`;
-  }).join('') : '<div class="card muted">No Red Packet settlement captured yet. Start Capture (or import a .pcap) to populate Red Packet Mode.</div>';
-
-  const evts = data.events || [];
-  document.getElementById('rpTabEventsBody').innerHTML = evts.map(ev => {
-    const dec = ev.decoded || {};
-    let detail = '';
-    if (dec.red_packet_settlement) {
-      const s = dec.red_packet_settlement;
-      detail = `Pool=${s.total_gold_pool}, Players=${s.total_participants}, MyGold=${s.my_gold} (#${s.my_rank})`;
-    } else if (dec.red_packet_claim) {
-      const c = dec.red_packet_claim;
-      detail = `Tapped=${c.tapped_count}, f1=${c.f1_flag}`;
-    } else if (dec.red_packet_event) {
-      detail = JSON.stringify(dec.red_packet_event).slice(0, 140);
-    }
-    return `<tr style="cursor:pointer" onclick="openPacket(${ev.packet_id})">
-      <td>${ev.packet_id}</td>
-      <td>${esc((ev.timestamp||'').slice(11,23))}</td>
-      <td>${esc(ev.direction)}</td>
-      <td><span class="tag t-decoded">${esc(ev.phase)}</span></td>
-      <td>S:${esc(ev.service_id)} C:${esc(ev.command_id)}</td>
-      <td>${esc(ev.compression)}</td>
-      <td>${ev.payload_size}B</td>
-      <td class="muted">${esc(detail)}</td>
-    </tr>`;
-  }).join('') || '<tr><td colspan="8" class="muted">No Red Packet events yet.</td></tr>';
-}
-
-function toggleAllPlayers(sIdx) {
-  const wrap = document.getElementById('rpAllPlayersWrap_' + sIdx);
-  if (!wrap) return;
-  if (wrap.style.display === 'none') {
-    wrap.style.display = 'block';
-    filterAllPlayers(sIdx);
-  } else {
-    wrap.style.display = 'none';
-  }
-}
-
-function filterAllPlayers(sIdx) {
-  if (!lastRpTabData || !lastRpTabData.settlements || !lastRpTabData.settlements[sIdx]) return;
-  const q = (document.getElementById('rpPlayerSearch_' + sIdx)?.value || '').trim();
-  const list = lastRpTabData.settlements[sIdx].all_participants || [];
-  const filtered = q ? list.filter(p => String(p.uid).includes(q) || String(p.gold) === q) : list;
-  const shown = filtered.slice(0, 1500);
-  document.getElementById('rpAllPlayersBody_' + sIdx).innerHTML = shown.map(p =>
-    `<tr><td>${p.i}</td><td><code>${p.uid}</code></td><td><strong>${p.gold}</strong></td></tr>`
-  ).join('') || '<tr><td colspan="3" class="muted">No matching players.</td></tr>';
-}
-
-function copyRedPacketJson() {
-  const txt = N.getRedPacketTabData();
-  N.copyText('Red Packet Full Decoded JSON', txt);
-}
-
-renderDashboard();
-  if (id === 'redpacket') renderRedPacketTab();
-  if (id === 'files') renderFiles();
-  if (id === 'packets') renderPackets();
-  if (id === 'timeline') renderTimeline();
-  if (id === 'compare') renderDashboard();
-  if (id === 'apk') renderApk();
-  if (id === 'catalogue') renderCatalogue();
-  if (id === 'mappings') renderMappings();
-}
-
-window.onNativeRefresh = function() {
-  renderDashboard();
-  const active = document.querySelector('#navTabs button.active')?.dataset?.s || 'dashboard';
-  if (active !== 'dashboard') refreshScreen(active);
-};
-
-// Auto-refresh while live capture is active
-setInterval(() => {
-  const active = document.querySelector('#navTabs button.active')?.dataset?.s || 'dashboard';
-  if (isLiveRunning || active === 'dashboard') {
-    renderDashboard();
-    if (isLiveRunning && active === 'packets') renderPackets();
-  }
-}, 2000);
-
 function importPrompt() {
-  const s = document.getElementById('sessionNameInput').value || 'Imported-1';
-  N.triggerImportFiles(s);
+  const s = document.getElementById("sessionNameInput").value || "Imported-1";
+  if (typeof N.triggerImportFiles === "function") N.triggerImportFiles(s);
 }
-
 function loadDemo() {
-  N.loadOfflineDemo();
+  if (typeof N.loadOfflineDemo === "function") N.loadOfflineDemo();
   window.onNativeRefresh();
 }
-
 function resetAll() {
-  if (confirm('Clear all indexed sessions, packets, and mappings from local workspace?')) {
-    N.resetWorkspace();
+  if (confirm("Clear all indexed sessions, packets, and mappings from local workspace?")) {
+    if (typeof N.resetWorkspace === "function") N.resetWorkspace();
     window.onNativeRefresh();
   }
 }
-
+function quickFilter(term) {
+  document.getElementById("pktSearch").value = term;
+  renderPackets();
+}
+function refreshScreen(id) {
+  if (id === "dashboard") renderDashboard();
+  if (id === "redpacket") renderRedPacketTab();
+  if (id === "files") renderFiles();
+  if (id === "packets") renderPackets();
+  if (id === "timeline") renderTimeline();
+  if (id === "compare") renderDashboard();
+  if (id === "apk") renderApk();
+  if (id === "catalogue") renderCatalogue();
+  if (id === "mappings") renderMappings();
+}
+document.querySelectorAll("#navTabs button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#navTabs button").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".screen").forEach(s => s.classList.remove("active"));
+    btn.classList.add("active");
+    const id = btn.dataset.s;
+    document.getElementById("s-" + id).classList.add("active");
+    refreshScreen(id);
+  });
+});
+window.onNativeRefresh = function() {
+  renderDashboard();
+  const active = document.querySelector("#navTabs button.active")?.dataset?.s || "dashboard";
+  if (active !== "dashboard") refreshScreen(active);
+};
+setInterval(() => {
+  const active = document.querySelector("#navTabs button.active")?.dataset?.s || "dashboard";
+  if (isLiveRunning || active === "dashboard") {
+    renderDashboard();
+    if (isLiveRunning && active === "packets") renderPackets();
+  }
+}, 2000);
 function renderDashboard() {
+  if (typeof N.getDashboard !== "function") return;
   const d = JSON.parse(N.getDashboard());
   const l = d.live || {};
   isLiveRunning = !!l.running;
-
-  const badge = document.getElementById('liveBadge');
-  const topBtn = document.getElementById('topCaptureBtn');
+  const badge = document.getElementById("liveBadge");
+  const topBtn = document.getElementById("topCaptureBtn");
   if (isLiveRunning) {
     badge.textContent = `LIVE: ${l.live_packets || 0} pkts`;
-    badge.className = 'pill live';
-    topBtn.textContent = 'Stop Capture';
-    topBtn.className = 'btn red';
+    badge.className = "pill live";
+    topBtn.textContent = "Stop Capture";
+    topBtn.className = "btn red";
   } else {
-    badge.textContent = 'IDLE';
-    badge.className = 'pill';
-    topBtn.textContent = 'Start Capture';
-    topBtn.className = 'btn green';
+    badge.textContent = "IDLE";
+    badge.className = "pill";
+    topBtn.textContent = "Start Capture";
+    topBtn.className = "btn green";
   }
-  document.getElementById('liveStatusLine').textContent =
-    `${l.note || 'Ready'} | TCP: ${l.tcp_flows || 0} | UDP: ${l.udp_flows || 0} | Dropped: ${l.dropped || 0} | Markers: ${l.markers || 0}`;
-
-  const c = d.counts;
+  document.getElementById("liveStatusLine").textContent =
+    `${l.note || "Ready"} | TCP: ${l.tcp_flows || 0} | UDP: ${l.udp_flows || 0} | Dropped: ${l.dropped || 0} | Markers: ${l.markers || 0}`;
+  const c = d.counts || {};
   const items = [
-    ['Total Records', c.packets], ['Decoded KCP Msgs', c.kcp_msgs || 0], ['Dropped', l.dropped || 0],
-    ['Click Markers', l.markers || 0], ['Sessions', c.sessions], ['APK Refs', c.apk_entries]
+    ["Total Records", c.packets || 0], ["Decoded KCP Msgs", c.kcp_msgs || 0], ["Dropped", l.dropped || 0],
+    ["Click Markers", l.markers || 0], ["Sessions", c.sessions || 0], ["APK Refs", c.apk_entries || 0]
   ];
-  document.getElementById('dashStats').innerHTML = items.map(([k,v]) =>
+  document.getElementById("dashStats").innerHTML = items.map(([k,v]) =>
     `<div class="card"><div class="stat-lbl">${k}</div><div class="stat-val">${v}</div></div>`
-  ).join('');
+  ).join("");
   const rp = d.red_packet_results || {};
   const settles = rp.settlements || [];
   const claims = rp.claims || [];
-  const rpBox = document.getElementById('rpSummaryBox');
+  const rpBox = document.getElementById("rpSummaryBox");
   if (rpBox) {
-    if (settles.length === 0 && claims.length === 0) {
-      rpBox.innerHTML = '<div class="muted">No Red Packet Rain settlement captured yet. Start Capture (or import a .pcap) to see your exact Gold won, Rank, Taps submitted, and Top 5 UIDs automatically.</div>';
+    if (!settles.length && !claims.length) {
+      rpBox.innerHTML = `<div class="muted">No Red Packet Rain settlement captured yet.</div>`;
     } else {
       const claimHtml = claims.slice(0, 3).map(cl =>
         `<div style="margin-bottom:6px;padding:6px;background:#0b1220;border-radius:6px;cursor:pointer" onclick="openPacket(${cl.packet_id})">
-          <span class="tag t-decoded">CLAIM SVC=2 CMD=41</span>
-          <strong>Tapped ${cl.tapped_count} envelopes</strong> | Flag f1=${cl.f1_flag} | Room ${cl.room_id} | ${esc((cl.timestamp||'').slice(11,23))}
+          <span class="tag t-decoded">CLAIM SVC=2 CMD=41</span> <strong>Tapped ${cl.tapped_count}</strong> | Room ${cl.room_id}
         </div>`
-      ).join('');
+      ).join("");
       const settleHtml = settles.slice(0, 5).map(s => {
-        const myTxt = s.my_rank > 0 ? `<strong>You (UID ${s.my_uid}): <span style="color:#22c55e">${s.my_gold} Gold</span> (Rank #${s.my_rank} / ${s.total_participants})</strong>` : `UID ${s.my_uid} not in settlement list (${s.total_participants} participants)`;
         const rows = (s.top_winners || []).slice(0, 5).map(w =>
-          `<tr><td>#${w.rank}</td><td><code>${w.uid}</code></td><td><strong style="color:#f59e0b">${w.gold} Gold</strong></td></tr>`
-        ).join('');
+          `<tr><td>#${w.rank}</td><td><code>${w.uid}</code></td><td><strong>${w.gold} Gold</strong></td></tr>`
+        ).join("");
         return `<div style="margin-top:8px;padding:8px;background:#0b1220;border:1px solid #334155;border-radius:8px;">
-          <div style="cursor:pointer" onclick="openPacket(${s.packet_id})">
-            <span class="tag t-observed">SETTLEMENT</span> Room ${s.room_id} | Pool: <strong>${s.total_gold_pool} Gold</strong> | Sender: <code>${s.sender_uid}</code> | ${esc((s.timestamp||'').slice(11,23))}
-          </div>
-          <div style="margin:6px 0;">${myTxt}</div>
-          <div class="table-wrap"><table><thead><tr><th>Rank</th><th>Winner UID</th><th>Gold Won</th></tr></thead><tbody>${rows}</tbody></table></div>
+          <div>You (UID ${s.my_uid}): <strong>${s.my_gold} Gold</strong> (#${s.my_rank}/${s.total_participants})</div>
+          <div class="table-wrap"><table><thead><tr><th>Rank</th><th>UID</th><th>Gold</th></tr></thead><tbody>${rows}</tbody></table></div>
         </div>`;
-      }).join('');
+      }).join("");
       rpBox.innerHTML = claimHtml + settleHtml;
     }
   }
-
-  document.getElementById('dashProtoBody').innerHTML = (d.by_protocol || []).map(p =>
+  document.getElementById("dashProtoBody").innerHTML = (d.by_protocol || []).map(p =>
     `<tr><td>${esc(p.transport)}</td><td>${esc(p.app_protocol)}</td><td>${p.cnt}</td></tr>`
-  ).join('') || '<tr><td colspan="3" class="muted">Tap Start Live Capture above, then open WePlay to see every TCP/UDP/DNS/TLS/WS/KCP packet live.</td></tr>';
-
-  document.getElementById('dashCmdBody').innerHTML = (d.by_kcp_cmd || []).map(k =>
-    `<tr style="cursor:pointer" onclick="document.querySelector('#navTabs button[data-s=packets]').click();quickFilter('svc:${esc(k.service_id)} cmd:${esc(k.command_id)}')">
-      <td>${esc(k.direction)}</td><td><strong>${esc(k.service_id || '-')}</strong></td><td><strong>${esc(k.command_id || '-')}</strong></td><td>${k.cnt}</td><td>${k.min_b}-${k.max_b}B</td>
-    </tr>`
-  ).join('') || '<tr><td colspan="5" class="muted">No decoded KCP messages yet. Start capture and open WePlay.</td></tr>';
-
-  document.getElementById('dashHostsBody').innerHTML = (d.by_port || []).map(h =>
-    `<tr style="cursor:pointer" onclick="document.querySelector('#navTabs button[data-s=packets]').click();quickFilter('${esc(h.remote_endpoint).replace(/'/g,"")}')">
-      <td>${esc(h.transport)}</td><td><strong>${esc(h.app_protocol)}</strong></td><td><code>${esc(h.remote_endpoint)}</code></td><td>${h.pkts}</td><td>${h.total_bytes || 0}B</td>
-    </tr>`
-  ).join('') || '<tr><td colspan="5" class="muted">No endpoints recorded yet.</td></tr>';
-
-  const curTl = document.getElementById('tlSessionSelect').value;
-  const opts = '<option value="0">All Sessions</option>' + (d.sessions || []).map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
-  document.getElementById('tlSessionSelect').innerHTML = opts;
-  if (curTl) document.getElementById('tlSessionSelect').value = curTl;
-
-  const curA = document.getElementById('cmpSessionA').value;
-  const curB = document.getElementById('cmpSessionB').value;
-  const sOpts = (d.sessions || []).map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
-  document.getElementById('cmpSessionA').innerHTML = sOpts;
-  document.getElementById('cmpSessionB').innerHTML = sOpts;
-  if (curA) document.getElementById('cmpSessionA').value = curA;
-  if (curB) document.getElementById('cmpSessionB').value = curB;
+  ).join("") || `<tr><td colspan="3" class="muted">No packets yet.</td></tr>`;
+  document.getElementById("dashCmdBody").innerHTML = (d.by_kcp_cmd || []).map(k =>
+    `<tr><td>${esc(k.direction)}</td><td>${esc(k.service_id || "-")}</td><td>${esc(k.command_id || "-")}</td><td>${k.cnt}</td><td>${k.min_b}-${k.max_b}B</td></tr>`
+  ).join("") || `<tr><td colspan="5" class="muted">No KCP commands yet.</td></tr>`;
+  document.getElementById("dashHostsBody").innerHTML = (d.by_port || []).map(h =>
+    `<tr><td>${esc(h.transport)}</td><td>${esc(h.app_protocol)}</td><td><code>${esc(h.remote_endpoint)}</code></td><td>${h.pkts}</td><td>${h.total_bytes || 0}B</td></tr>`
+  ).join("") || `<tr><td colspan="5" class="muted">No endpoints yet.</td></tr>`;
+  const sOpts = (d.sessions || []).map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
+  for (const id of ["tlSessionSelect", "cmpSessionA", "cmpSessionB"]) {
+    const el = document.getElementById(id);
+    const prev = el.value;
+    el.innerHTML = (id === "tlSessionSelect" ? `<option value="0">All Sessions</option>` : "") + sOpts;
+    if (prev) el.value = prev;
+  }
 }
-
+function renderRedPacketTab() {
+  if (typeof N.getRedPacketTabData !== "function") return;
+  const data = JSON.parse(N.getRedPacketTabData());
+  lastRpTabData = data;
+  document.getElementById("rpTabCount").textContent = `${data.event_count || 0} events | ${data.settlement_count || 0} settlements`;
+  const claims = data.claims || [];
+  document.getElementById("rpTabClaims").innerHTML = claims.length ? `<div class="card"><strong>Submitted Claims (SVC=2, CMD=41)</strong>` +
+    claims.map((cl, idx) => `<div style="margin-top:8px;padding:8px;background:#0b1220;border-radius:6px;cursor:pointer" onclick="openPacket(${cl.packet_id})">
+      <span class="tag t-decoded">CLAIM #${idx+1}</span> Tapped ${cl.tapped_count} | f1=${cl.f1_flag} | UID ${cl.my_uid}
+    </div>`).join("") + `</div>` : "";
+  const settles = data.settlements || [];
+  document.getElementById("rpTabSettlements").innerHTML = settles.length ? settles.map((s, sIdx) => {
+    const topRows = (s.top_winners || []).map(w =>
+      `<tr><td>#${w.rank}</td><td><code>${w.uid}</code></td><td><strong>${w.gold} Gold</strong></td></tr>`
+    ).join("");
+    return `<div class="card"><strong>Settlement #${sIdx+1} — Pool ${s.total_gold_pool} Gold</strong>
+      <div class="table-wrap" style="margin:6px 0;"><table><thead><tr><th>Rank</th><th>UID</th><th>Gold</th></tr></thead><tbody>${topRows}</tbody></table></div>
+      <div class="row">
+        <button class="btn ghost" onclick="toggleAllPlayers(${sIdx})">Show / Hide All ${(s.all_participants || []).length} Players</button>
+        <input id="rpPlayerSearch_${sIdx}" type="text" placeholder="Filter UID or Gold..." oninput="filterAllPlayers(${sIdx})" />
+      </div>
+      <div id="rpAllPlayersWrap_${sIdx}" style="display:none;max-height:320px;overflow-y:auto;" class="table-wrap">
+        <table><thead><tr><th>#</th><th>UID</th><th>Gold</th></tr></thead><tbody id="rpAllPlayersBody_${sIdx}"></tbody></table>
+      </div>
+    </div>`;
+  }).join("") : `<div class="card muted">No settlement captured yet.</div>`;
+  const evts = data.events || [];
+  document.getElementById("rpTabEventsBody").innerHTML = evts.map(ev =>
+    `<tr style="cursor:pointer" onclick="openPacket(${ev.packet_id})">
+      <td>${ev.packet_id}</td><td>${esc((ev.timestamp||"").slice(11,23))}</td><td>${esc(ev.direction)}</td>
+      <td>${esc(ev.phase)}</td><td>S:${esc(ev.service_id)} C:${esc(ev.command_id)}</td>
+      <td>${esc(ev.compression)}</td><td>${ev.payload_size}B</td><td class="muted">Tap for JSON + hex</td>
+    </tr>`
+  ).join("") || `<tr><td colspan="8" class="muted">No events yet.</td></tr>`;
+}
+function toggleAllPlayers(sIdx) {
+  const wrap = document.getElementById("rpAllPlayersWrap_" + sIdx);
+  if (!wrap) return;
+  wrap.style.display = wrap.style.display === "none" ? "block" : "none";
+  if (wrap.style.display === "block") filterAllPlayers(sIdx);
+}
+function filterAllPlayers(sIdx) {
+  const list = lastRpTabData?.settlements?.[sIdx]?.all_participants || [];
+  const q = (document.getElementById("rpPlayerSearch_" + sIdx)?.value || "").trim();
+  const rows = (q ? list.filter(p => String(p.uid).includes(q) || String(p.gold) === q) : list).slice(0, 1500);
+  document.getElementById("rpAllPlayersBody_" + sIdx).innerHTML = rows.map(p =>
+    `<tr><td>${p.i}</td><td><code>${p.uid}</code></td><td><strong>${p.gold}</strong></td></tr>`
+  ).join("") || `<tr><td colspan="3" class="muted">No matches.</td></tr>`;
+}
+function copyRedPacketJson() {
+  if (typeof N.getRedPacketTabData === "function" && typeof N.copyText === "function") {
+    N.copyText("Red Packet Full Decoded JSON", N.getRedPacketTabData());
+  }
+}
 function renderFiles() {
-  const rows = JSON.parse(N.getArtifacts());
-  document.getElementById('filesBody').innerHTML = rows.map(a =>
+  const rows = typeof N.getArtifacts === "function" ? JSON.parse(N.getArtifacts()) : [];
+  document.getElementById("filesBody").innerHTML = rows.map(a =>
     `<tr><td>${a.id}</td><td>${esc(a.file_name)}</td><td>${esc(a.artifact_type)}</td><td>${a.size_bytes} B</td><td>${esc(a.status)}</td><td><code>${esc(a.summary_json)}</code></td></tr>`
-  ).join('') || '<tr><td colspan="6" class="muted">No files or live captures yet.</td></tr>';
+  ).join("") || `<tr><td colspan="6" class="muted">No files yet.</td></tr>`;
 }
-
-function quickFilter(term) {
-  document.getElementById('pktSearch').value = term;
-  renderPackets();
-}
-
 function renderPackets() {
-  const q = document.getElementById('pktSearch').value;
-  const tr = document.getElementById('pktTransport').value;
-  const st = document.getElementById('pktStatus').value;
-  const ord = document.getElementById("pktOrder") ? document.getElementById("pktOrder").value : "DESC";
-  const rows = JSON.parse(N.getPacketsOrdered(q, tr, st, 0, 500, ord));
-  document.getElementById('packetsBody').innerHTML = rows.map(p => {
-    const ids = [p.service_id && ('S:' + p.service_id), p.command_id && ('C:' + p.command_id), p.event_id && ('E:' + p.event_id)].filter(Boolean).join(' ');
-    return `<tr style="cursor:pointer" onclick="openPacket(${p.id})">
-      <td>${p.id}</td>
-      <td>${esc((p.timestamp||'').replace('T',' ').slice(11,23))}</td>
-      <td>${esc(p.direction)}</td>
-      <td><strong>${esc(p.app_protocol)}</strong><div class="muted">${esc(p.transport)}</div></td>
-      <td>${esc(p.src)} &rarr; ${esc(p.dst)}</td>
-      <td>${esc(ids || '-')}</td>
-      <td>${p.payload_size}B</td>
-      <td><span class="tag t-${esc(p.decoder_status)}">${esc(p.decoder_status)}</span></td>
-    </tr>`;
-  }).join('') || '<tr><td colspan="8" class="muted">No matching packets.</td></tr>';
+  if (typeof N.getPacketsOrdered !== "function") return;
+  const rows = JSON.parse(N.getPacketsOrdered(
+    document.getElementById("pktSearch").value,
+    document.getElementById("pktTransport").value,
+    document.getElementById("pktStatus").value,
+    0, 500, document.getElementById("pktOrder").value
+  ));
+  document.getElementById("packetsBody").innerHTML = rows.map(p =>
+    `<tr style="cursor:pointer" onclick="openPacket(${p.id})">
+      <td>${p.id}</td><td>${esc((p.timestamp||"").replace("T"," ").slice(11,23))}</td><td>${esc(p.direction)}</td>
+      <td>${esc(p.app_protocol)}</td><td>${esc(p.src)} &rarr; ${esc(p.dst)}</td>
+      <td>S:${esc(p.service_id)} C:${esc(p.command_id)}</td><td>${p.payload_size}B</td><td>${esc(p.decoder_status)}</td>
+    </tr>`
+  ).join("") || `<tr><td colspan="8" class="muted">No packets.</td></tr>`;
 }
-
 function openPacket(id) {
   const p = JSON.parse(N.getPacketDetail(id));
-  document.getElementById('pktModalTitle').textContent = `Packet #${p.id} (${p.transport} / ${p.app_protocol})`;
-  document.getElementById('pktModalMeta').textContent = JSON.stringify({
-    timestamp: p.timestamp, direction: p.direction, src: p.src, dst: p.dst,
-    service_id: p.service_id, command_id: p.command_id, event_id: p.event_id,
-    seq_num: p.seq_num, payload_size: p.payload_size, compression: p.compression, decoder_status: p.decoder_status
-  }, null, 2);
-  try {
-    document.getElementById('pktModalDecoded').textContent = JSON.stringify(JSON.parse(p.decoded_json || '{}'), null, 2);
-  } catch(e) {
-    document.getElementById('pktModalDecoded').textContent = p.decoded_json || '{}';
-  }
-  currentModalHex = p.raw_hex || '';
-  document.getElementById('pktModalHex').textContent = currentModalHex || '(empty)';
-  document.getElementById('pktModal').classList.add('open');
+  document.getElementById("pktModalTitle").textContent = `Packet #${p.id} (${p.app_protocol})`;
+  document.getElementById("pktModalMeta").textContent = JSON.stringify(p, null, 2);
+  document.getElementById("pktModalDecoded").textContent = p.decoded_json || "{}";
+  currentModalHex = p.raw_hex || "";
+  document.getElementById("pktModalHex").textContent = currentModalHex || "(empty)";
+  document.getElementById("pktModal").classList.add("open");
 }
-
 function sendToProtobuf() {
-  document.getElementById('pktModal').classList.remove('open');
+  document.getElementById("pktModal").classList.remove("open");
   document.querySelector('#navTabs button[data-s="protobuf"]').click();
-  document.getElementById('pbHexInput').value = currentModalHex;
+  document.getElementById("pbHexInput").value = currentModalHex;
   if (currentModalHex) runProtobufDecode();
 }
-
 function runProtobufDecode() {
-  const hex = document.getElementById('pbHexInput').value;
-  const res = JSON.parse(N.decodeRawHexProtobuf(hex));
-  document.getElementById('pbOutput').textContent = JSON.stringify(res, null, 2);
+  document.getElementById("pbOutput").textContent = JSON.stringify(JSON.parse(N.decodeRawHexProtobuf(document.getElementById("pbHexInput").value)), null, 2);
 }
-
 function renderTimeline() {
-  const sid = parseInt(document.getElementById('tlSessionSelect').value || '0', 10);
+  const sid = parseInt(document.getElementById("tlSessionSelect").value || "0", 10);
   const stages = JSON.parse(N.getTimeline(sid));
-  document.getElementById('timelineContainer').innerHTML = stages.map(st => {
-    const pktsHtml = (st.packets || []).map(p =>
-      `<div style="margin-top:6px;padding:6px;background:#0b1220;border-radius:6px;cursor:pointer" onclick="openPacket(${p.packet_id})">
-        <span class="tag t-${esc(p.confidence)}">${esc(p.confidence)}</span>
-        <strong>Packet #${p.packet_id}</strong> [${esc(p.app_protocol)}] ${esc(p.timestamp)} | S:${esc(p.service_id)} C:${esc(p.command_id)} E:${esc(p.event_id)}
-        <div class="muted">${esc(p.note)}</div>
-      </div>`
-    ).join('');
-    return `<div class="stage-card s-${esc(st.status)}">
-      <div class="row" style="justify-content:space-between;margin-bottom:4px;">
-        <strong>${esc(st.stage)}</strong>
-        <span class="tag t-${esc(st.status)}">${esc(st.status)} (${st.evidence_count})</span>
-      </div>
-      ${pktsHtml || '<div class="muted">Not present in captured/imported evidence.</div>'}
-    </div>`;
-  }).join('');
+  document.getElementById("timelineContainer").innerHTML = stages.map(st =>
+    `<div class="stage-card"><strong>${esc(st.stage)}</strong> (${st.evidence_count})</div>`
+  ).join("");
 }
-
 function runCompare() {
-  const a = parseInt(document.getElementById('cmpSessionA').value || '0', 10);
-  const b = parseInt(document.getElementById('cmpSessionB').value || '0', 10);
-  if (!a || !b) return;
-  const d = JSON.parse(N.compareSessions(a, b));
-  const pRows = (d.pattern_diff || []).map(r =>
-    `<tr><td><code>${esc(r.signature)}</code></td><td>${r.count_a}</td><td>${r.count_b}</td><td>${r.delta}</td><td>${esc(r.status)}</td></tr>`
-  ).join('');
-  const sRows = (d.stage_diff || []).map(r =>
-    `<tr><td>${esc(r.stage)}</td><td>${esc(r.session_a_status)} (${r.session_a_count})</td><td>${esc(r.session_b_status)} (${r.session_b_count})</td></tr>`
-  ).join('');
-  document.getElementById('compareResult').innerHTML = `
-    <div class="muted" style="margin-bottom:8px;">Session A: ${d.session_a_packets} packets | Session B: ${d.session_b_packets} packets</div>
-    <strong>Protocol &amp; Command Pattern Diff</strong>
-    <div class="table-wrap" style="margin:6px 0 12px;"><table><thead><tr><th>Signature</th><th>A</th><th>B</th><th>Delta</th><th>Status</th></tr></thead><tbody>${pRows}</tbody></table></div>
-    <strong>Lifecycle Stage Coverage Diff</strong>
-    <div class="table-wrap" style="margin-top:6px;"><table><thead><tr><th>Stage</th><th>Session A</th><th>Session B</th></tr></thead><tbody>${sRows}</tbody></table></div>
-  `;
+  const a = parseInt(document.getElementById("cmpSessionA").value || "0", 10);
+  const b = parseInt(document.getElementById("cmpSessionB").value || "0", 10);
+  if (a && b) document.getElementById("compareResult").textContent = JSON.stringify(JSON.parse(N.compareSessions(a, b)), null, 2);
 }
-
 function renderApk() {
-  const q = document.getElementById('apkSearch').value;
-  const c = document.getElementById('apkCategory').value;
-  const rows = JSON.parse(N.searchApkEntries(q, c));
-  document.getElementById('apkBody').innerHTML = rows.map(r =>
-    `<tr><td><code>${esc(r.internal_path)}:${r.line_num}</code></td><td>${esc(r.category)}</td><td><strong>${esc(r.symbol)}</strong></td><td>${esc(r.snippet)}</td></tr>`
-  ).join('') || '<tr><td colspan="4" class="muted">No APK or script entries indexed yet.</td></tr>';
+  const rows = JSON.parse(N.searchApkEntries(document.getElementById("apkSearch").value, document.getElementById("apkCategory").value));
+  document.getElementById("apkBody").innerHTML = rows.map(r =>
+    `<tr><td><code>${esc(r.internal_path)}:${r.line_num}</code></td><td>${esc(r.category)}</td><td>${esc(r.symbol)}</td><td>${esc(r.snippet)}</td></tr>`
+  ).join("") || `<tr><td colspan="4" class="muted">No entries.</td></tr>`;
 }
-
 function renderCatalogue() {
   const rows = JSON.parse(N.getCatalogue());
-  document.getElementById('catBody').innerHTML = rows.map(c =>
-    `<tr><td>${esc(c.protocol)}</td><td>S:${esc(c.service_id)} C:${esc(c.command_id)} E:${esc(c.event_id)}</td><td><code>${esc(c.endpoint)}</code></td><td>${esc(c.label)}</td><td><span class="tag t-${esc(c.confidence)}">${esc(c.confidence)}</span></td><td>${esc(c.source_ref)}</td></tr>`
-  ).join('') || '<tr><td colspan="6" class="muted">No catalogue entries yet.</td></tr>';
+  document.getElementById("catBody").innerHTML = rows.map(c =>
+    `<tr><td>${esc(c.protocol)}</td><td>${esc(c.service_id)}/${esc(c.command_id)}</td><td>${esc(c.endpoint)}</td><td>${esc(c.label)}</td><td>${esc(c.confidence)}</td><td>${esc(c.source_ref)}</td></tr>`
+  ).join("") || `<tr><td colspan="6" class="muted">No entries.</td></tr>`;
 }
-
 function addCatalogue() {
   N.addCatalogueJson(JSON.stringify({
-    protocol: document.getElementById('catProto').value,
-    service_id: document.getElementById('catSvc').value,
-    command_id: document.getElementById('catCmd').value,
-    event_id: document.getElementById('catEvt').value,
-    endpoint: document.getElementById('catEndpoint').value,
-    label: document.getElementById('catLabel').value,
-    confidence: document.getElementById('catConf').value,
-    source_ref: 'researcher_manual'
+    protocol: document.getElementById("catProto").value, service_id: document.getElementById("catSvc").value,
+    command_id: document.getElementById("catCmd").value, event_id: document.getElementById("catEvt").value,
+    endpoint: document.getElementById("catEndpoint").value, label: document.getElementById("catLabel").value,
+    confidence: document.getElementById("catConf").value, source_ref: "researcher_manual"
   }));
   renderCatalogue();
 }
-
 function renderMappings() {
   const rows = JSON.parse(N.getMappings());
-  document.getElementById('mapBody').innerHTML = rows.map(m =>
-    `<tr><td>${esc(m.mapping_type)}</td><td>${esc(m.source_id)} &rarr; ${esc(m.target_id)}</td><td>${esc(m.lifecycle_stage)}</td><td><span class="tag t-${esc(m.confidence)}">${esc(m.confidence)}</span></td><td>${esc(m.provenance)}</td><td>${esc(m.notes)}</td></tr>`
-  ).join('') || '<tr><td colspan="6" class="muted">No manual cross-references yet.</td></tr>';
+  document.getElementById("mapBody").innerHTML = rows.map(m =>
+    `<tr><td>${esc(m.mapping_type)}</td><td>${esc(m.source_id)} &rarr; ${esc(m.target_id)}</td><td>${esc(m.lifecycle_stage)}</td><td>${esc(m.confidence)}</td><td>${esc(m.provenance)}</td><td>${esc(m.notes)}</td></tr>`
+  ).join("") || `<tr><td colspan="6" class="muted">No mappings.</td></tr>`;
 }
-
 function addMapping() {
   N.addMappingJson(JSON.stringify({
-    mapping_type: document.getElementById('mapType').value,
-    source_kind: 'evidence',
-    source_id: document.getElementById('mapSrcId').value,
-    target_kind: 'reference',
-    target_id: document.getElementById('mapTgtId').value,
-    lifecycle_stage: document.getElementById('mapStage').value,
-    confidence: document.getElementById('mapConf').value,
-    provenance: 'researcher_manual',
-    notes: document.getElementById('mapNotes').value
+    mapping_type: document.getElementById("mapType").value, source_kind: "evidence",
+    source_id: document.getElementById("mapSrcId").value, target_kind: "reference",
+    target_id: document.getElementById("mapTgtId").value, lifecycle_stage: document.getElementById("mapStage").value,
+    confidence: document.getElementById("mapConf").value, provenance: "researcher_manual",
+    notes: document.getElementById("mapNotes").value
   }));
   renderMappings();
 }
-
-function previewExp(fmt) {
-  document.getElementById('exportPreview').textContent = N.previewReport(fmt);
-}
-
-function saveExp(fmt) {
-  N.saveReportToFile(fmt);
-}
-
-
+function previewExp(fmt) { lastExportFormat = fmt; document.getElementById("exportPreview").textContent = N.previewReport(fmt); }
+function saveExp(fmt) { N.saveReportToFile(fmt); }
 function buildCurrentPacketBundle() {
-  const title = document.getElementById('pktModalTitle').textContent;
-  const meta = document.getElementById('pktModalMeta').textContent;
-  const dec = document.getElementById('pktModalDecoded').textContent;
-  const hex = document.getElementById('pktModalHex').textContent;
-  return `${title}\n\n--- METADATA ---\n${meta}\n\n--- DECODED ---\n${dec}\n\n--- RAW HEX ---\n${hex}`;
+  return `${document.getElementById("pktModalTitle").textContent}\n\n${document.getElementById("pktModalMeta").textContent}\n\n${document.getElementById("pktModalDecoded").textContent}\n\n${document.getElementById("pktModalHex").textContent}`;
 }
-
-function copyCurrentPacket() {
-  N.copyText('Packet Detail', buildCurrentPacketBundle());
-}
-
-function shareCurrentPacket() {
-  N.shareText(document.getElementById('pktModalTitle').textContent, buildCurrentPacketBundle());
-}
-
-function copyDashboardSummary() {
-  const d = JSON.parse(N.getDashboard());
-  const txt = JSON.stringify({
-    counts: d.counts,
-    live: d.live,
-    by_protocol: d.by_protocol,
-    top_hosts: d.top_hosts
-  }, null, 2);
-  N.copyText('Traffic Summary', txt);
-}
-
-function copyProtobufOutput() {
-  N.copyText('Protobuf Decoded', document.getElementById('pbOutput').textContent);
-}
-
-function shareProtobufOutput() {
-  N.shareText('Protobuf Wire Decode', document.getElementById('pbOutput').textContent);
-}
-
-function copyTimeline() {
-  const sid = parseInt(document.getElementById('tlSessionSelect').value || '0', 10);
-  N.copyText('Red Packet Timeline', JSON.stringify(JSON.parse(N.getTimeline(sid)), null, 2));
-}
-
-function shareTimeline() {
-  const sid = parseInt(document.getElementById('tlSessionSelect').value || '0', 10);
-  N.shareText('Red Packet Lifecycle Timeline', JSON.stringify(JSON.parse(N.getTimeline(sid)), null, 2));
-}
-
-let lastExportFormat = 'markdown';
-const _origPreviewExp = previewExp;
-previewExp = function(fmt) {
-  lastExportFormat = fmt;
-  _origPreviewExp(fmt);
-};
-
-function copyExportPreview() {
-  let txt = document.getElementById('exportPreview').textContent;
-  if (!txt || txt.startsWith('Click any Preview')) {
-    txt = N.previewReport(lastExportFormat);
-    document.getElementById('exportPreview').textContent = txt;
-  }
-  N.copyText('Research Report', txt);
-}
-
-function shareExportPreview() {
-  N.shareReport(lastExportFormat);
-}
-
+function copyCurrentPacket() { N.copyText("Packet Detail", buildCurrentPacketBundle()); }
+function shareCurrentPacket() { N.shareText(document.getElementById("pktModalTitle").textContent, buildCurrentPacketBundle()); }
+function copyDashboardSummary() { N.copyText("Traffic Summary", N.getDashboard()); }
+function copyProtobufOutput() { N.copyText("Protobuf Decoded", document.getElementById("pbOutput").textContent); }
+function shareProtobufOutput() { N.shareText("Protobuf Wire Decode", document.getElementById("pbOutput").textContent); }
+function copyTimeline() { N.copyText("Red Packet Timeline", N.getTimeline(parseInt(document.getElementById("tlSessionSelect").value || "0", 10))); }
+function shareTimeline() { N.shareText("Red Packet Timeline", N.getTimeline(parseInt(document.getElementById("tlSessionSelect").value || "0", 10))); }
+function copyExportPreview() { N.copyText("Research Report", document.getElementById("exportPreview").textContent); }
+function shareExportPreview() { N.shareReport(lastExportFormat); }
 renderDashboard();
 </script>
 </body>
