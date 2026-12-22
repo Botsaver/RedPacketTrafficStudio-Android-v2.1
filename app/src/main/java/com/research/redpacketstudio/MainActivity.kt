@@ -80,7 +80,9 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.openOutputStream(uri)?.use { out ->
                     when {
                         pcapFile != null && pcapFile.exists() -> pcapFile.inputStream().use { it.copyTo(out) }
-                        streamMode == "red_packet_json" -> AnalysisEngine.streamRedPacketOnlyJson(db, out)
+                        streamMode == "red_packet_zip" -> AnalysisEngine.streamRedPacketZip(db, out)
+                        streamMode == "red_packet_zip" -> AnalysisEngine.streamRedPacketZip(db, out)
+                        "red_packet_json" -> AnalysisEngine.streamRedPacketOnlyJson(db, out)
                         streamMode == "decoded_json" -> AnalysisEngine.streamDecodedCaptureJson(db, out)
                         streamMode == "all_jsonl" -> AnalysisEngine.streamAllPacketsJsonl(db, out)
                         else -> out.write(content.toByteArray(StandardCharsets.UTF_8))
@@ -119,7 +121,15 @@ class MainActivity : AppCompatActivity() {
             cacheMode = WebSettings.LOAD_NO_CACHE
             builtInZoomControls = false
         }
-        webView.webChromeClient = WebChromeClient()
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
+                val msg = consoleMessage?.message() ?: ""
+                if (consoleMessage?.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
+                    runOnUiThread { Toast.makeText(this@MainActivity, "UI Error: $msg", Toast.LENGTH_LONG).show() }
+                }
+                return super.onConsoleMessage(consoleMessage)
+            }
+        }
         webView.addJavascriptInterface(StudioBridge(this, db), "StudioNative")
         webView.loadUrl("file:///android_asset/index.html")
     }

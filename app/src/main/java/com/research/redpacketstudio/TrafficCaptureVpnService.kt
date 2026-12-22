@@ -262,6 +262,7 @@ class TrafficCaptureVpnService : VpnService() {
             val pfd = builder.establish()
             if (pfd == null) {
                 lastStatusNote = "VPN permission not granted"
+                android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(this, "VPN permission not granted", android.widget.Toast.LENGTH_LONG).show() }
                 stopSelf()
                 return
             }

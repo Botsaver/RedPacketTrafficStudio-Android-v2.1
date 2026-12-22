@@ -286,4 +286,19 @@ class StudioBridge(
         }
     }
 
+
+    @JavascriptInterface
+    fun downloadRedPacketZip() {
+        activity.runOnUiThread {
+            activity.launchStreamExporter("red_packet_zip", "red_packet_complete_bundle.zip")
+        }
+    }
+
+    @JavascriptInterface
+    fun shareRedPacketZip() {
+        activity.runOnUiThread {
+            activity.shareStreamedFile("red_packet_zip", "red_packet_complete_bundle.zip")
+        }
+    }
+
 }

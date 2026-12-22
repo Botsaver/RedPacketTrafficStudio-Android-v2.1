@@ -88,7 +88,7 @@ object AnalysisEngine {
             }
         }
         return JSONObject().apply {
-            put("studio", "Red Packet Traffic Research Studio v3.3")
+            put("studio", "Red Packet Traffic Research Studio v3.4")
             put("mode", "red_packet_full_decoded")
             put("event_count", events.length())
             put("settlement_count", settlements.length())
@@ -96,6 +96,46 @@ object AnalysisEngine {
             put("claims", claims)
             put("settlements", settlements)
             put("events", events)
+        }
+    }
+
+
+    fun streamRedPacketZip(db: ResearchDb, out: OutputStream) {
+        val tabData = getRedPacketTabData(db)
+        val zos = java.util.zip.ZipOutputStream(out)
+        zos.use { z ->
+            // 1. Full decoded JSON
+            z.putNextEntry(java.util.zip.ZipEntry("red_packet_full_decoded.json"))
+            z.write(tabData.toString(2).toByteArray(StandardCharsets.UTF_8))
+            z.closeEntry()
+
+            // 2. Settlements players CSV (all players, not just Top 5)
+            val csv = StringBuilder("settlement_index,room_id,player_index,uid,gold\n")
+            val settles = tabData.optJSONArray("settlements") ?: JSONArray()
+            for (si in 0 until settles.length()) {
+                val s = settles.getJSONObject(si)
+                val rid = s.optLong("room_id", 0L)
+                val players = s.optJSONArray("all_participants") ?: JSONArray()
+                for (pi in 0 until players.length()) {
+                    val p = players.getJSONObject(pi)
+                    csv.append("$si,$rid,${p.optInt("i")},${p.optLong("uid")},${p.optLong("gold")}\n")
+                }
+            }
+            z.putNextEntry(java.util.zip.ZipEntry("red_packet_settlement_players.csv"))
+            z.write(csv.toString().toByteArray(StandardCharsets.UTF_8))
+            z.closeEntry()
+
+            // 3. Raw hex dump of every Red Packet frame
+            val hexTxt = StringBuilder()
+            val evts = tabData.optJSONArray("events") ?: JSONArray()
+            for (ei in 0 until evts.length()) {
+                val ev = evts.getJSONObject(ei)
+                hexTxt.append("#${ev.optLong("packet_id")} [${ev.optString("timestamp")}] ${ev.optString("direction")} ${ev.optString("phase")} SVC=${ev.optString("service_id")} CMD=${ev.optString("command_id")} comp=${ev.optString("compression")} len=${ev.optInt("payload_size")}\n")
+                hexTxt.append(ev.optString("raw_hex", "")).append("\n\n")
+            }
+            z.putNextEntry(java.util.zip.ZipEntry("red_packet_raw_hex.txt"))
+            z.write(hexTxt.toString().toByteArray(StandardCharsets.UTF_8))
+            z.closeEntry()
         }
     }
 
@@ -377,7 +417,7 @@ object AnalysisEngine {
         val stats = getDashboardStats(db)
         val timeline = buildTimeline(db, null)
         writer.write("{\n")
-        writer.write("\"studio\": \"Red Packet Traffic Research Studio v3.3\",\n")
+        writer.write("\"studio\": \"Red Packet Traffic Research Studio v3.4\",\n")
         writer.write("\"export_mode\": \"all_ports_sequence_and_decoded_payloads\",\n")
         writer.write("\"stats\": ${stats},\n")
         writer.write("\"timeline\": ${timeline},\n")

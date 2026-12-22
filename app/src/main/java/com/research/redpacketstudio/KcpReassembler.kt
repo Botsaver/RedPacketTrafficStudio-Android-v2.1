@@ -208,6 +208,48 @@ class KcpReassembler {
             }
         }
 
+
+        private fun buildReadableTree(buf: ByteArray, depth: Int = 0): Any {
+            if (depth > 6 || buf.isEmpty()) return ""
+            val fields = parseFlatPb(buf) ?: return Redactor.bytesToHex(buf, 512)
+            if (fields.isEmpty()) return JSONObject()
+            val obj = JSONObject()
+            for (f in fields) {
+                val key = "f${f.fieldNum}"
+                val value: Any = when (f.wireType) {
+                    0 -> f.varintVal
+                    1, 5 -> "<fixed:${f.wireType}>"
+                    2 -> {
+                        val b = f.bytesVal
+                        val asStr = utf8OrEmpty(b)
+                        val isPrintable = b.isNotEmpty() && asStr.all { ch -> ch.code >= 32 || ch == '\n' || ch == '\r' || ch == '\t' }
+                        if (isPrintable) {
+                            asStr
+                        } else {
+                            val sub = parseFlatPb(b)
+                            if (sub != null && sub.isNotEmpty() && b.size >= 2) {
+                                buildReadableTree(b, depth + 1)
+                            } else {
+                                "0x" + Redactor.bytesToHex(b, 512)
+                            }
+                        }
+                    }
+                    else -> ""
+                }
+                if (obj.has(key)) {
+                    val existing = obj.get(key)
+                    if (existing is JSONArray) {
+                        existing.put(value)
+                    } else {
+                        obj.put(key, JSONArray().put(existing).put(value))
+                    }
+                } else {
+                    obj.put(key, value)
+                }
+            }
+            return obj
+        }
+
         private fun extractHeaderSummary(hdrPb: JSONObject): JSONObject {
             val summary = JSONObject()
             val fields = hdrPb.optJSONArray("fields") ?: return summary
@@ -588,6 +630,8 @@ class KcpReassembler {
                     put("compression", compression)
                     put("header_summary", hdrSummary)
                     put("header_pb", hdrPb)
+                    put("header_tree", buildReadableTree(hdrBytes, 0))
+                    put("body_tree", if (compression == "raw_deflate") buildReadableTree(effectiveBody, 0) else buildReadableTree(bodyBytes, 0))
                 }
 
                 val isHugeSettlement = extractRedPacketInsights(

@@ -161,7 +161,9 @@
       </div>
       <div class="row" style="margin-top:8px;">
         <button class="btn" onclick="renderRedPacketTab()">Refresh</button>
-        <button class="btn gold" onclick="N.downloadRedPacketJson()">Download Red Packet (.JSON)</button>
+        <button class="btn gold" onclick="N.downloadRedPacketZip()">Download Red Packet (.ZIP)</button>
+        <button class="btn" onclick="N.shareRedPacketZip()">Share (.ZIP)</button>
+        <button class="btn ghost" onclick="N.downloadRedPacketJson()">Download (.JSON)</button>
         <button class="btn green" onclick="N.shareRedPacketJson()">Share Red Packet (.JSON)</button>
         <button class="btn ghost" onclick="copyRedPacketJson()">Copy Full JSON</button>
       </div>
@@ -479,7 +481,9 @@ document.querySelectorAll('#navTabs button').forEach(btn => {
 });
 
 function refreshScreen(id) {
-  if (id === 'dashboard') 
+  if (id === 'dashboard') renderDashboard();
+  if (id === 'redpacket') renderRedPacketTab();
+}
 let lastRpTabData = null;
 
 function renderRedPacketTab() {
