@@ -80,6 +80,7 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.openOutputStream(uri)?.use { out ->
                     when {
                         pcapFile != null && pcapFile.exists() -> pcapFile.inputStream().use { it.copyTo(out) }
+                        streamMode == "red_packet_json" -> AnalysisEngine.streamRedPacketOnlyJson(db, out)
                         streamMode == "decoded_json" -> AnalysisEngine.streamDecodedCaptureJson(db, out)
                         streamMode == "all_jsonl" -> AnalysisEngine.streamAllPacketsJsonl(db, out)
                         else -> out.write(content.toByteArray(StandardCharsets.UTF_8))
@@ -215,8 +216,11 @@ class MainActivity : AppCompatActivity() {
             try {
                 val outFile = File(cacheDir, fileName)
                 outFile.outputStream().use { out ->
-                    if (mode == "all_jsonl") AnalysisEngine.streamAllPacketsJsonl(db, out)
-                    else AnalysisEngine.streamDecodedCaptureJson(db, out)
+                    when (mode) {
+                        "all_jsonl" -> AnalysisEngine.streamAllPacketsJsonl(db, out)
+                        "red_packet_json" -> AnalysisEngine.streamRedPacketOnlyJson(db, out)
+                        else -> AnalysisEngine.streamDecodedCaptureJson(db, out)
+                    }
                 }
                 val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", outFile)
                 runOnUiThread {

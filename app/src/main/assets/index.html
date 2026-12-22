@@ -70,6 +70,7 @@
 
 <nav id="navTabs">
   <button class="active" data-s="dashboard">1. Live &amp; Dashboard</button>
+  <button data-s="redpacket" style="border-color:#f59e0b;color:#fde68a;">Red Packet Mode</button>
   <button data-s="files">2. Files &amp; Captures</button>
   <button data-s="packets">3. Packet Explorer</button>
   <button data-s="protobuf">4. Protobuf Explorer</button>
@@ -114,7 +115,12 @@
       <div id="liveStatusLine" class="muted">Passive local VPN inspection only (no packet injection/replay; credentials redacted).</div>
     </div>
 
-    <div class="grid" id="dashStats"></div>
+        <div class="grid" id="dashStats"></div>
+
+    <div class="card" style="border-color:#f59e0b;">
+      <strong>Red Packet Rain Results (Auto-Decompressed Scoreboard: Your Gold + Top 5 Winners)</strong>
+      <div id="rpSummaryBox" class="muted" style="margin-top:8px;">No Red Packet Rain settlement captured yet. Start Capture (or import a .pcap) to see your exact Gold won, Rank, Taps submitted, and Top 5 UIDs automatically.</div>
+    </div>
 
     <div class="card">
       <strong>Traffic Breakdown by Protocol Layer (TCP vs UDP vs DNS vs TLS vs WS vs KCP)</strong>
@@ -141,6 +147,37 @@
       <div class="row">
         <button class="btn ghost" onclick="loadDemo()">Load Offline Demo Fixture</button>
         <button class="btn ghost" onclick="resetAll()">Clear Workspace</button>
+      </div>
+    </div>
+  </section>
+
+
+  <!-- Dedicated Red Packet Mode -->
+  <section id="s-redpacket" class="screen">
+    <div class="card" style="border-color:#f59e0b;">
+      <div class="row" style="justify-content:space-between;">
+        <strong>Red Packet Mode — Complete Decoded Lifecycle + Full Player Payout Array + Raw Hex</strong>
+        <span id="rpTabCount" class="pill">0 events</span>
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <button class="btn" onclick="renderRedPacketTab()">Refresh</button>
+        <button class="btn gold" onclick="N.downloadRedPacketJson()">Download Red Packet (.JSON)</button>
+        <button class="btn green" onclick="N.shareRedPacketJson()">Share Red Packet (.JSON)</button>
+        <button class="btn ghost" onclick="copyRedPacketJson()">Copy Full JSON</button>
+      </div>
+      <div class="muted">Includes every Red Packet event (Banner, Join Schedule, Countdown, Rain Start, Claim SVC=2/41, Claim ACK, Wallet Ping, Settlement) with BOTH decoded fields AND raw hex, plus all participants in every settlement.</div>
+    </div>
+
+    <div id="rpTabClaims"></div>
+    <div id="rpTabSettlements"></div>
+
+    <div class="card">
+      <strong>All Red Packet Events (Chronological — Tap Any Row for Full Decoded + Raw Hex)</strong>
+      <div class="table-wrap" style="margin-top:8px;">
+        <table>
+          <thead><tr><th>#</th><th>Time</th><th>Dir</th><th>Phase</th><th>SVC/CMD</th><th>Comp</th><th>Size</th><th>Details</th></tr></thead>
+          <tbody id="rpTabEventsBody"></tbody>
+        </table>
       </div>
     </div>
   </section>
@@ -442,7 +479,108 @@ document.querySelectorAll('#navTabs button').forEach(btn => {
 });
 
 function refreshScreen(id) {
-  if (id === 'dashboard') renderDashboard();
+  if (id === 'dashboard') 
+let lastRpTabData = null;
+
+function renderRedPacketTab() {
+  const data = JSON.parse(N.getRedPacketTabData());
+  lastRpTabData = data;
+  document.getElementById('rpTabCount').textContent = `${data.event_count || 0} events | ${data.settlement_count || 0} settlements`;
+
+  const claims = data.claims || [];
+  document.getElementById('rpTabClaims').innerHTML = claims.length ? `<div class="card">
+    <strong>Submitted Claims (SVC=2, CMD=41)</strong>
+    ${claims.map((cl, idx) => `<div style="margin-top:8px;padding:8px;background:#0b1220;border-radius:6px;cursor:pointer" onclick="openPacket(${cl.packet_id})">
+      <span class="tag t-decoded">CLAIM #${idx+1}</span>
+      <strong>Tapped: ${cl.tapped_count} envelopes</strong> | <code>f41.f1 = ${cl.f1_flag}</code> | Room: ${cl.room_id} | UID: ${cl.my_uid} | ${esc((cl.timestamp||'').slice(11,23))}
+      <div class="muted" style="margin-top:4px;word-break:break-all;">Drop IDs: [${(cl.drop_ids||[]).join(', ')}]</div>
+    </div>`).join('')}
+  </div>` : '';
+
+  const settles = data.settlements || [];
+  document.getElementById('rpTabSettlements').innerHTML = settles.length ? settles.map((s, sIdx) => {
+    const myTxt = s.my_rank > 0
+      ? `<strong>You (UID ${s.my_uid}): <span style="color:#22c55e">${s.my_gold} Gold</span> (Rank #${s.my_rank} / ${s.total_participants})</strong>`
+      : `UID ${s.my_uid} not in list (${s.total_participants} participants)`;
+    const topRows = (s.top_winners || []).map(w =>
+      `<tr><td>#${w.rank}</td><td><code>${w.uid}</code></td><td><strong style="color:#f59e0b">${w.gold} Gold</strong></td></tr>`
+    ).join('');
+    const allCount = (s.all_participants || []).length;
+    return `<div class="card" style="border-color:#22c55e;">
+      <div class="row" style="justify-content:space-between;">
+        <strong style="cursor:pointer" onclick="openPacket(${s.packet_id})">Settlement #${sIdx+1} — Room ${s.room_id} | Pool: ${s.total_gold_pool} Gold | Sender: ${s.sender_uid}</strong>
+        <span class="pill">${esc((s.timestamp||'').slice(11,23))}</span>
+      </div>
+      <div style="margin-bottom:8px;">${myTxt} | Non-zero winners: ${s.nonzero_winners} / ${s.total_participants}</div>
+      <strong>Top 10 Winners</strong>
+      <div class="table-wrap" style="margin:6px 0 10px;">
+        <table><thead><tr><th>Rank</th><th>UID</th><th>Gold</th></tr></thead><tbody>${topRows}</tbody></table>
+      </div>
+      <div class="row">
+        <button class="btn ghost" onclick="toggleAllPlayers(${sIdx})">Show / Hide All ${allCount} Players</button>
+        <input id="rpPlayerSearch_${sIdx}" type="text" placeholder="Filter UID or Gold..." oninput="filterAllPlayers(${sIdx})" style="max-width:220px;" />
+      </div>
+      <div id="rpAllPlayersWrap_${sIdx}" style="display:none;max-height:320px;overflow-y:auto;" class="table-wrap">
+        <table><thead><tr><th>Server Index</th><th>UID</th><th>Gold Won</th></tr></thead><tbody id="rpAllPlayersBody_${sIdx}"></tbody></table>
+      </div>
+    </div>`;
+  }).join('') : '<div class="card muted">No Red Packet settlement captured yet. Start Capture (or import a .pcap) to populate Red Packet Mode.</div>';
+
+  const evts = data.events || [];
+  document.getElementById('rpTabEventsBody').innerHTML = evts.map(ev => {
+    const dec = ev.decoded || {};
+    let detail = '';
+    if (dec.red_packet_settlement) {
+      const s = dec.red_packet_settlement;
+      detail = `Pool=${s.total_gold_pool}, Players=${s.total_participants}, MyGold=${s.my_gold} (#${s.my_rank})`;
+    } else if (dec.red_packet_claim) {
+      const c = dec.red_packet_claim;
+      detail = `Tapped=${c.tapped_count}, f1=${c.f1_flag}`;
+    } else if (dec.red_packet_event) {
+      detail = JSON.stringify(dec.red_packet_event).slice(0, 140);
+    }
+    return `<tr style="cursor:pointer" onclick="openPacket(${ev.packet_id})">
+      <td>${ev.packet_id}</td>
+      <td>${esc((ev.timestamp||'').slice(11,23))}</td>
+      <td>${esc(ev.direction)}</td>
+      <td><span class="tag t-decoded">${esc(ev.phase)}</span></td>
+      <td>S:${esc(ev.service_id)} C:${esc(ev.command_id)}</td>
+      <td>${esc(ev.compression)}</td>
+      <td>${ev.payload_size}B</td>
+      <td class="muted">${esc(detail)}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="8" class="muted">No Red Packet events yet.</td></tr>';
+}
+
+function toggleAllPlayers(sIdx) {
+  const wrap = document.getElementById('rpAllPlayersWrap_' + sIdx);
+  if (!wrap) return;
+  if (wrap.style.display === 'none') {
+    wrap.style.display = 'block';
+    filterAllPlayers(sIdx);
+  } else {
+    wrap.style.display = 'none';
+  }
+}
+
+function filterAllPlayers(sIdx) {
+  if (!lastRpTabData || !lastRpTabData.settlements || !lastRpTabData.settlements[sIdx]) return;
+  const q = (document.getElementById('rpPlayerSearch_' + sIdx)?.value || '').trim();
+  const list = lastRpTabData.settlements[sIdx].all_participants || [];
+  const filtered = q ? list.filter(p => String(p.uid).includes(q) || String(p.gold) === q) : list;
+  const shown = filtered.slice(0, 1500);
+  document.getElementById('rpAllPlayersBody_' + sIdx).innerHTML = shown.map(p =>
+    `<tr><td>${p.i}</td><td><code>${p.uid}</code></td><td><strong>${p.gold}</strong></td></tr>`
+  ).join('') || '<tr><td colspan="3" class="muted">No matching players.</td></tr>';
+}
+
+function copyRedPacketJson() {
+  const txt = N.getRedPacketTabData();
+  N.copyText('Red Packet Full Decoded JSON', txt);
+}
+
+renderDashboard();
+  if (id === 'redpacket') renderRedPacketTab();
   if (id === 'files') renderFiles();
   if (id === 'packets') renderPackets();
   if (id === 'timeline') renderTimeline();
@@ -513,6 +651,37 @@ function renderDashboard() {
   document.getElementById('dashStats').innerHTML = items.map(([k,v]) =>
     `<div class="card"><div class="stat-lbl">${k}</div><div class="stat-val">${v}</div></div>`
   ).join('');
+  const rp = d.red_packet_results || {};
+  const settles = rp.settlements || [];
+  const claims = rp.claims || [];
+  const rpBox = document.getElementById('rpSummaryBox');
+  if (rpBox) {
+    if (settles.length === 0 && claims.length === 0) {
+      rpBox.innerHTML = '<div class="muted">No Red Packet Rain settlement captured yet. Start Capture (or import a .pcap) to see your exact Gold won, Rank, Taps submitted, and Top 5 UIDs automatically.</div>';
+    } else {
+      const claimHtml = claims.slice(0, 3).map(cl =>
+        `<div style="margin-bottom:6px;padding:6px;background:#0b1220;border-radius:6px;cursor:pointer" onclick="openPacket(${cl.packet_id})">
+          <span class="tag t-decoded">CLAIM SVC=2 CMD=41</span>
+          <strong>Tapped ${cl.tapped_count} envelopes</strong> | Flag f1=${cl.f1_flag} | Room ${cl.room_id} | ${esc((cl.timestamp||'').slice(11,23))}
+        </div>`
+      ).join('');
+      const settleHtml = settles.slice(0, 5).map(s => {
+        const myTxt = s.my_rank > 0 ? `<strong>You (UID ${s.my_uid}): <span style="color:#22c55e">${s.my_gold} Gold</span> (Rank #${s.my_rank} / ${s.total_participants})</strong>` : `UID ${s.my_uid} not in settlement list (${s.total_participants} participants)`;
+        const rows = (s.top_winners || []).slice(0, 5).map(w =>
+          `<tr><td>#${w.rank}</td><td><code>${w.uid}</code></td><td><strong style="color:#f59e0b">${w.gold} Gold</strong></td></tr>`
+        ).join('');
+        return `<div style="margin-top:8px;padding:8px;background:#0b1220;border:1px solid #334155;border-radius:8px;">
+          <div style="cursor:pointer" onclick="openPacket(${s.packet_id})">
+            <span class="tag t-observed">SETTLEMENT</span> Room ${s.room_id} | Pool: <strong>${s.total_gold_pool} Gold</strong> | Sender: <code>${s.sender_uid}</code> | ${esc((s.timestamp||'').slice(11,23))}
+          </div>
+          <div style="margin:6px 0;">${myTxt}</div>
+          <div class="table-wrap"><table><thead><tr><th>Rank</th><th>Winner UID</th><th>Gold Won</th></tr></thead><tbody>${rows}</tbody></table></div>
+        </div>`;
+      }).join('');
+      rpBox.innerHTML = claimHtml + settleHtml;
+    }
+  }
+
   document.getElementById('dashProtoBody').innerHTML = (d.by_protocol || []).map(p =>
     `<tr><td>${esc(p.transport)}</td><td>${esc(p.app_protocol)}</td><td>${p.cnt}</td></tr>`
   ).join('') || '<tr><td colspan="3" class="muted">Tap Start Live Capture above, then open WePlay to see every TCP/UDP/DNS/TLS/WS/KCP packet live.</td></tr>';

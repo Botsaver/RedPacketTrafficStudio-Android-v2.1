@@ -1,8 +1,11 @@
 package com.research.redpacketstudio
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.util.zip.Deflater
 
 class OfflineDecoderTest {
 
@@ -58,57 +61,84 @@ class OfflineDecoderTest {
     }
 
     @Test
-    fun testKcpMultiSegmentAndReassembly() {
-        // Build a fragmented KCP message (frg=1 then frg=0) carrying a [frame_len][hdr_len][HeaderPB][BodyPB] envelope
-        val hdrPb = Redactor.hexToBytes("08e807101a18052009") // f1=1000, f2=26 (SVC), f3=5 (CMD), f4=9 (SEQ)
-        val bodyPb = Redactor.hexToBytes("08904e120f7265645f7061636b65745f64726f70") // f1=10000, f2="red_packet_drop"
-        val frameLen = 4 + hdrPb.size + bodyPb.size
+    fun testKcpStreamModeAndRawDeflateSettlement() {
+        val hdrPb = Redactor.hexToBytes("08f8fcaa890110e90718022098f98c6070dab6e505800104")
+
+        fun varint(v: Long): ByteArray {
+            val out = ByteArrayOutputStream()
+            var x = v
+            while (true) {
+                if ((x and 0x7FL.inv()) == 0L) { out.write(x.toInt()); break }
+                out.write(((x and 0x7FL) or 0x80L).toInt())
+                x = x ushr 7
+            }
+            return out.toByteArray()
+        }
+        fun fieldVarint(fn: Int, v: Long): ByteArray = varint(((fn shl 3) or 0).toLong()) + varint(v)
+        fun fieldBytes(fn: Int, b: ByteArray): ByteArray = varint(((fn shl 3) or 2).toLong()) + varint(b.size.toLong()) + b
+
+        val p1 = fieldVarint(1, 295978801L) + fieldVarint(2, 521L)
+        val p2 = fieldVarint(1, 288013944L) + fieldVarint(2, 8L)
+        val f30 = fieldBytes(1, p1) + fieldBytes(1, p2) + fieldVarint(2, 297587814L)
+        val f2 = fieldVarint(1, 29L) + fieldVarint(2, 110431L) + fieldBytes(30, f30)
+        val plainBody = fieldBytes(2, f2)
+
+        val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true)
+        deflater.setInput(plainBody)
+        deflater.finish()
+        val compBuf = ByteArray(1024)
+        val compLen = deflater.deflate(compBuf)
+        deflater.end()
+        val compBody = ByteArray(4 + compLen)
+        compBody[0] = (compLen and 0xFF).toByte()
+        compBody[1] = ((compLen ushr 8) and 0xFF).toByte()
+        System.arraycopy(compBuf, 0, compBody, 4, compLen)
+
+        val frameLen = 4 + hdrPb.size + compBody.size
         val env = ByteArray(4 + frameLen)
         env[0] = (frameLen and 0xFF).toByte()
+        env[1] = ((frameLen ushr 8) and 0xFF).toByte()
         env[4] = (hdrPb.size and 0xFF).toByte()
         System.arraycopy(hdrPb, 0, env, 8, hdrPb.size)
-        System.arraycopy(bodyPb, 0, env, 8 + hdrPb.size, bodyPb.size)
+        System.arraycopy(compBody, 0, env, 8 + hdrPb.size, compBody.size)
 
         val split = env.size / 2
         val part1 = env.copyOfRange(0, split)
         val part2 = env.copyOfRange(split, env.size)
 
-        fun kcpSeg(cmd: Int, frg: Int, sn: Int, payload: ByteArray): ByteArray {
+        fun kcpSeg(sn: Int, payload: ByteArray): ByteArray {
             val out = ByteArray(24 + payload.size)
-            out[0] = 0x3E; out[1] = 0x1B; out[2] = 0xC6.toByte(); out[3] = 0xA9.toByte()
-            out[4] = cmd.toByte()
-            out[5] = frg.toByte()
+            out[0] = 0xA6.toByte(); out[1] = 0x22; out[2] = 0x0F; out[3] = 0x65
+            out[4] = 81.toByte()
+            out[5] = 0.toByte()
             out[12] = (sn and 0xFF).toByte()
             out[20] = (payload.size and 0xFF).toByte()
             System.arraycopy(payload, 0, out, 24, payload.size)
             return out
         }
 
-        // Pack ACK + Frag 1 in one UDP datagram, then Frag 0 in second datagram
-        val ack = kcpSeg(82, 0, 1, ByteArray(0))
-        val f1 = kcpSeg(81, 1, 10, part1)
-        val udp1 = ack + f1
-        val segs1 = KcpReassembler.parseAllKcpSegments(udp1)
-        assertEquals(2, segs1.size)
-
         val reasm = KcpReassembler()
-        assertEquals(0, reasm.feedPushSegment("inbound", segs1[1]).size)
-
-        val f2 = kcpSeg(81, 0, 11, part2)
-        val segs2 = KcpReassembler.parseAllKcpSegments(f2)
-        val msgs = reasm.feedPushSegment("inbound", segs2[0])
+        val s1 = KcpReassembler.parseAllKcpSegments(kcpSeg(386, part1))
+        val s2 = KcpReassembler.parseAllKcpSegments(kcpSeg(387, part2))
+        assertEquals(0, reasm.feedPushSegment("inbound", s1[0], "172.65.178.124:11000").size)
+        val msgs = reasm.feedPushSegment("inbound", s2[0], "172.65.178.124:11000")
         assertEquals(1, msgs.size)
-        assertEquals("26", msgs[0].serviceId)
-        assertEquals("5", msgs[0].commandId)
-        assertEquals("9", msgs[0].seqNum)
-        assertTrue(msgs[0].extractedStrings.toString().contains("red_packet_drop"))
+        assertEquals("raw_deflate", msgs[0].compression)
+        assertEquals("1001", msgs[0].serviceId)
+        assertEquals("2", msgs[0].commandId)
+        val settle = msgs[0].decodedJson.optJSONObject("red_packet_settlement")
+        assertNotNull(settle)
+        assertEquals(8L, settle!!.getLong("my_gold"))
+        assertEquals(2, settle.getInt("my_rank"))
+        assertEquals(529L, settle.getLong("total_gold_pool"))
+        assertEquals(295978801L, settle.getJSONArray("top_winners").getJSONObject(0).getLong("uid"))
+        assertEquals(2, settle.getJSONArray("all_participants").length())
     }
-
 
     @Test
     fun testAnyPortTcpEnvelopeDecode() {
-        val hdrPb = Redactor.hexToBytes("08e807102818652002") // f1=1000, f2=40, f3=101, f4=2
-        val bodyPb = Redactor.hexToBytes("120a7265645f7061636b6574") // f2="red_packet"
+        val hdrPb = Redactor.hexToBytes("08e807102818652002")
+        val bodyPb = Redactor.hexToBytes("120a7265645f7061636b6574")
         val frameLen = 4 + hdrPb.size + bodyPb.size
         val env = ByteArray(4 + frameLen)
         env[0] = (frameLen and 0xFF).toByte()
@@ -125,5 +155,4 @@ class OfflineDecoderTest {
         assertEquals("101", rec.commandId)
         assertEquals("decoded", rec.decoderStatus)
     }
-
 }

@@ -605,7 +605,54 @@ object PacketDecoders {
         val frames = if (raw.size >= 4 && raw[0] == 0x0A.toByte() && raw[1] == 0x0D.toByte() &&
             raw[2] == 0x0D.toByte() && raw[3] == 0x0A.toByte()
         ) iterPcapng(raw) else iterPcap(raw)
-        return frames.mapIndexed { i, f -> decodeNetworkFrame(i + 1, f, artifactId, sessionId) }
+        val reasm = KcpReassembler()
+        val out = mutableListOf<PacketRecord>()
+        var idx = 0
+        for (rf in frames) {
+            val ip = extractIp(rf.linkType, rf.data)
+            if (ip != null && ip.size >= 28 && ((ip[0].toInt() and 0xFF) ushr 4) == 4 && (ip[9].toInt() and 0xFF) == 17) {
+                val ihl = (ip[0].toInt() and 0x0F) * 4
+                if (ihl >= 20 && ihl + 8 <= ip.size) {
+                    val sport = u16be(ip, ihl)
+                    val dport = u16be(ip, ihl + 2)
+                    val ulen = u16be(ip, ihl + 4)
+                    val end = if (ulen >= 8) minOf(ihl + ulen, ip.size) else ip.size
+                    val udpPay = ip.copyOfRange(ihl + 8, end)
+                    if (udpPay.size >= 24) {
+                        val segs = KcpReassembler.parseAllKcpSegments(udpPay)
+                        if (segs.isNotEmpty()) {
+                            val srcIp = InetAddress.getByAddress(ip.copyOfRange(12, 16)).hostAddress ?: ""
+                            val dstIp = InetAddress.getByAddress(ip.copyOfRange(16, 20)).hostAddress ?: ""
+                            val isPrivSrc = srcIp.startsWith("10.") || srcIp.startsWith("192.168.") || srcIp.startsWith("172.16.")
+                            val dir = if (isPrivSrc) "outbound" else "inbound"
+                            val remoteEp = if (dir == "outbound") "$dstIp:$dport" else "$srcIp:$sport"
+                            for (seg in segs) {
+                                if (seg.cmd == 81 && seg.data.isNotEmpty()) {
+                                    for (dm in reasm.feedPushSegment(dir, seg, remoteEp)) {
+                                        idx++
+                                        val dStr = dm.decodedJson.toString()
+                                        out.add(
+                                            PacketRecord(
+                                                artifactId, sessionId, idx, epochToIso(rf.tsSec), rf.tsSec,
+                                                dir, "UDP", "KCP_MSG", "$srcIp:$sport", "$dstIp:$dport",
+                                                dm.serviceId, dm.commandId, dm.conv, dm.seqNum,
+                                                dm.rawBytes.size, Redactor.bytesToHex(dm.rawBytes, 16384),
+                                                dStr, "decoded", dm.compression,
+                                                Redactor.redactText("KCP_MSG $dir svc:${dm.serviceId} cmd:${dm.commandId} ${dm.extractedStrings} $dStr").take(6000)
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                            continue
+                        }
+                    }
+                }
+            }
+            idx++
+            out.add(decodeNetworkFrame(idx, rf, artifactId, sessionId))
+        }
+        return out
     }
 
     fun ingestHar(text: String, artifactId: Long, sessionId: Long): List<PacketRecord> {

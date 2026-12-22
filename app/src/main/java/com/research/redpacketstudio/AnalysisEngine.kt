@@ -12,16 +12,148 @@ object AnalysisEngine {
 
     val lifecycleStages = listOf(
         "1. Announcement" to Regex("(?i)(announce|notice|broadcast|room[_\\s-]?notif|red[_\\s-]?packet[_\\s-]?rain|hong[_\\s-]?bao|upcoming)"),
-        "2. Countdown" to Regex("(?i)(countdown|count[_\\s-]?down|timer|remain|start[_\\s-]?in|prepare)"),
-        "3. Activation" to Regex("(?i)(activate|started|rain[_\\s-]?start|spawn|drop[_\\s-]?start)"),
+        "2. Countdown" to Regex("(?i)(RED_PACKET_COUNTDOWN|countdown|count[_\\s-]?down|timer|remain|start[_\\s-]?in|prepare)"),
+        "3. Activation" to Regex("(?i)(RED_PACKET_START|activate|started|rain[_\\s-]?start|spawn|drop[_\\s-]?start)"),
         "4. Availability" to Regex("(?i)(available|rain[_\\s-]?drop|packet[_\\s-]?list|active[_\\s-]?packet|spawned|red[_\\s-]?packet)"),
-        "5. Claim-related activity" to Regex("(?i)(claim|grab|snatch|open[_\\s-]?packet|click[_\\s-]?packet|RED_PACKET_CLICK|GIFT_OR_MSG)"),
+        "5. Claim-related activity" to Regex("(?i)(RED_PACKET_CLAIM|claim|grab|snatch|open[_\\s-]?packet|click[_\\s-]?packet|RED_PACKET_CLICK|GIFT_OR_MSG)"),
         "6. Server response" to Regex("(?i)(\"http_kind\":\"response\"|\"status\":200|claim[_\\s-]?resp|result[_\\s-]?code)"),
-        "7. Result notification" to Regex("(?i)(claim[_\\s-]?result|grab[_\\s-]?result|settled|winner|sold[_\\s-]?out|missed|gift[_\\s-]?result)"),
+        "7. Result notification" to Regex("(?i)(RED_PACKET_SETTLEMENT|claim[_\\s-]?result|grab[_\\s-]?result|settled|winner|sold[_\\s-]?out|missed|gift[_\\s-]?result)"),
         "8. Reward notification" to Regex("(?i)(reward|prize|coin|diamond|gold|bonus|awarded|gift[_\\s-]?send|gift[_\\s-]?id)"),
         "9. Balance or leaderboard update" to Regex("(?i)(balance|wallet|leaderboard|rank|ranking|top[_\\s-]?winner|wealth)"),
         "10. Expiration" to Regex("(?i)(expire|expired|timeout|ended|finish|rain[_\\s-]?end)")
     )
+
+
+
+    /**
+     * Returns ALL decoded Red Packet lifecycle events (chronological ASC) with BOTH decoded_json AND raw_hex,
+     * plus extracted settlements (including full all_participants array) and claims.
+     */
+    fun getRedPacketTabData(db: ResearchDb): JSONObject {
+        val events = JSONArray()
+        val settlements = JSONArray()
+        val claims = JSONArray()
+        val rows = db.queryToJsonArray(
+            """
+            SELECT id, packet_index, timestamp, direction, transport, app_protocol, src, dst,
+                   service_id, command_id, event_id, seq_num, payload_size, compression,
+                   decoded_json, raw_hex
+            FROM packets
+            WHERE app_protocol = 'KCP_MSG'
+              AND (decoded_json LIKE '%"red_packet_settlement"%'
+                OR decoded_json LIKE '%"red_packet_claim"%'
+                OR decoded_json LIKE '%"red_packet_event"%')
+            ORDER BY id ASC
+            """.trimIndent()
+        )
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            val dj = try { JSONObject(row.optString("decoded_json", "{}")) } catch (_: Exception) { JSONObject() }
+            val pktId = row.optLong("id", 0L)
+            val ts = row.optString("timestamp", "")
+            val phase = when {
+                dj.has("red_packet_settlement") -> "settlement"
+                dj.has("red_packet_claim") -> "claim_submit"
+                dj.has("red_packet_event") -> dj.optJSONObject("red_packet_event")?.optString("phase", "event") ?: "event"
+                else -> "other"
+            }
+            events.put(JSONObject().apply {
+                put("packet_id", pktId)
+                put("packet_index", row.optInt("packet_index", 0))
+                put("timestamp", ts)
+                put("direction", row.optString("direction", ""))
+                put("src", row.optString("src", ""))
+                put("dst", row.optString("dst", ""))
+                put("service_id", row.optString("service_id", ""))
+                put("command_id", row.optString("command_id", ""))
+                put("conv", row.optString("event_id", ""))
+                put("seq_num", row.optString("seq_num", ""))
+                put("payload_size", row.optInt("payload_size", 0))
+                put("compression", row.optString("compression", "none"))
+                put("phase", phase)
+                put("decoded", dj)
+                put("raw_hex", row.optString("raw_hex", ""))
+            })
+            dj.optJSONObject("red_packet_settlement")?.let { s ->
+                val copy = JSONObject(s.toString())
+                copy.put("packet_id", pktId)
+                copy.put("timestamp", ts)
+                settlements.put(copy)
+            }
+            dj.optJSONObject("red_packet_claim")?.let { c ->
+                val copy = JSONObject(c.toString())
+                copy.put("packet_id", pktId)
+                copy.put("timestamp", ts)
+                claims.put(copy)
+            }
+        }
+        return JSONObject().apply {
+            put("studio", "Red Packet Traffic Research Studio v3.3")
+            put("mode", "red_packet_full_decoded")
+            put("event_count", events.length())
+            put("settlement_count", settlements.length())
+            put("claim_count", claims.length())
+            put("claims", claims)
+            put("settlements", settlements)
+            put("events", events)
+        }
+    }
+
+    fun streamRedPacketOnlyJson(db: ResearchDb, out: OutputStream) {
+        val writer = BufferedWriter(OutputStreamWriter(out, StandardCharsets.UTF_8))
+        writer.write(getRedPacketTabData(db).toString(2))
+        writer.flush()
+    }
+
+    fun getRedPacketResults(db: ResearchDb): JSONObject {
+        val settlements = JSONArray()
+        val claims = JSONArray()
+        val events = JSONArray()
+        val rows = db.queryToJsonArray(
+            """
+            SELECT id, timestamp, direction, service_id, command_id, decoded_json
+            FROM packets
+            WHERE app_protocol = 'KCP_MSG'
+              AND (decoded_json LIKE '%"red_packet_settlement"%'
+                OR decoded_json LIKE '%"red_packet_claim"%'
+                OR decoded_json LIKE '%"red_packet_event"%')
+            ORDER BY id DESC
+            LIMIT 100
+            """.trimIndent()
+        )
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            val dj = try { JSONObject(row.optString("decoded_json", "{}")) } catch (_: Exception) { continue }
+            val ts = row.optString("timestamp", "")
+            val pktId = row.optLong("id", 0L)
+            dj.optJSONObject("red_packet_settlement")?.let { s ->
+                val copy = JSONObject(s.toString())
+                copy.put("packet_id", pktId)
+                copy.put("timestamp", ts)
+                settlements.put(copy)
+            }
+            dj.optJSONObject("red_packet_claim")?.let { c ->
+                val copy = JSONObject(c.toString())
+                copy.put("packet_id", pktId)
+                copy.put("timestamp", ts)
+                claims.put(copy)
+            }
+            dj.optJSONObject("red_packet_event")?.let { ev ->
+                val phase = ev.optString("phase", "")
+                if (phase == "countdown" || phase == "rain_start") {
+                    val copy = JSONObject(ev.toString())
+                    copy.put("packet_id", pktId)
+                    copy.put("timestamp", ts)
+                    events.put(copy)
+                }
+            }
+        }
+        return JSONObject().apply {
+            put("settlements", settlements)
+            put("claims", claims)
+            put("events", events)
+        }
+    }
 
     fun getDashboardStats(db: ResearchDb): JSONObject {
         val counts = JSONObject()
@@ -74,6 +206,7 @@ object AnalysisEngine {
             put("by_kcp_cmd", byCmd)
             put("top_hosts", topHosts)
             put("by_port", byPort)
+            put("red_packet_results", getRedPacketResults(db))
             put("live", liveState)
             put("sessions", db.queryToJsonArray("SELECT * FROM sessions ORDER BY id DESC"))
         }
@@ -244,7 +377,7 @@ object AnalysisEngine {
         val stats = getDashboardStats(db)
         val timeline = buildTimeline(db, null)
         writer.write("{\n")
-        writer.write("\"studio\": \"Red Packet Traffic Research Studio v3.1\",\n")
+        writer.write("\"studio\": \"Red Packet Traffic Research Studio v3.3\",\n")
         writer.write("\"export_mode\": \"all_ports_sequence_and_decoded_payloads\",\n")
         writer.write("\"stats\": ${stats},\n")
         writer.write("\"timeline\": ${timeline},\n")

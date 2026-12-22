@@ -431,20 +431,19 @@ class TrafficCaptureVpnService : VpnService() {
                                 eventId = dm.conv,
                                 seqNum = dm.seqNum,
                                 payloadSize = dm.rawBytes.size,
-                                rawHex = Redactor.bytesToHex(dm.rawBytes, 8192),
+                                rawHex = Redactor.bytesToHex(dm.rawBytes, 16384),
                                 decodedJson = dStr,
                                 decoderStatus = "decoded",
-                                compression = "none",
+                                compression = dm.compression,
                                 searchableText = Redactor.redactText("KCP_MSG $direction svc:${dm.serviceId} cmd:${dm.commandId} $strSearch $dStr").take(6000)
                             )
                             enqueueRecord(rec)
                         }
                     }
                 }
-                if (emittedMsg) return
-                // If all segments in this UDP packet were pure ACKs (cmd=82) or waiting fragments (frg>0),
-                // skip bloating SQLite with 24B empty ACKs (they are still preserved in the .pcap!).
-                if (segs.all { it.cmd == 82 || it.frg > 0 }) return
+                // Valid KCP datagram handled by stream reassembler (ACKs, retransmissions, and buffered
+                // multi-segment chunks stay in streamBuf and raw packets are preserved in the .pcap).
+                return
             }
         }
 

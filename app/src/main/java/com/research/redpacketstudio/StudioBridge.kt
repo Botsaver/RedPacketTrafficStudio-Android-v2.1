@@ -268,4 +268,22 @@ class StudioBridge(
         }
     }
 
+
+    @JavascriptInterface
+    fun getRedPacketTabData(): String = AnalysisEngine.getRedPacketTabData(db).toString()
+
+    @JavascriptInterface
+    fun downloadRedPacketJson() {
+        activity.runOnUiThread {
+            activity.launchStreamExporter("red_packet_json", "red_packet_full_decoded.json")
+        }
+    }
+
+    @JavascriptInterface
+    fun shareRedPacketJson() {
+        activity.runOnUiThread {
+            activity.shareStreamedFile("red_packet_json", "red_packet_full_decoded.json")
+        }
+    }
+
 }
