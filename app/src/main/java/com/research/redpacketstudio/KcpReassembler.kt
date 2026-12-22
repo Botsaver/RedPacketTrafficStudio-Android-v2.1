@@ -125,8 +125,8 @@ class KcpReassembler {
             if (st.seenSns.contains(seg.sn)) return emptyList()
             st.seenSns.add(seg.sn)
             if (st.seenSns.size > 2000) {
-                val it = st.seenSns.iterator()
-                repeat(500) { if (it.hasNext()) { it.next(); it.remove() } }
+                val iter = st.seenSns.iterator()
+                repeat(500) { if (iter.hasNext()) { iter.next(); iter.remove() } }
             }
 
             st.fragBuf.write(seg.data)
