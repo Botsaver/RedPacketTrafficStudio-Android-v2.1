@@ -81,8 +81,7 @@ class MainActivity : AppCompatActivity() {
                     when {
                         pcapFile != null && pcapFile.exists() -> pcapFile.inputStream().use { it.copyTo(out) }
                         streamMode == "red_packet_zip" -> AnalysisEngine.streamRedPacketZip(db, out)
-                        streamMode == "red_packet_zip" -> AnalysisEngine.streamRedPacketZip(db, out)
-                        "red_packet_json" -> AnalysisEngine.streamRedPacketOnlyJson(db, out)
+                        streamMode == "red_packet_json" -> AnalysisEngine.streamRedPacketOnlyJson(db, out)
                         streamMode == "decoded_json" -> AnalysisEngine.streamDecodedCaptureJson(db, out)
                         streamMode == "all_jsonl" -> AnalysisEngine.streamAllPacketsJsonl(db, out)
                         else -> out.write(content.toByteArray(StandardCharsets.UTF_8))
