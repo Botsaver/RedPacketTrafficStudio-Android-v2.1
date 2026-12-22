@@ -733,7 +733,13 @@ function addMapping() {
 function previewExp(fmt) { lastExportFormat = fmt; document.getElementById("exportPreview").textContent = N.previewReport(fmt); }
 function saveExp(fmt) { N.saveReportToFile(fmt); }
 function buildCurrentPacketBundle() {
-  return `${document.getElementById("pktModalTitle").textContent}\n\n${document.getElementById("pktModalMeta").textContent}\n\n${document.getElementById("pktModalDecoded").textContent}\n\n${document.getElementById("pktModalHex").textContent}`;
+  return `${document.getElementById("pktModalTitle").textContent}
+
+${document.getElementById("pktModalMeta").textContent}
+
+${document.getElementById("pktModalDecoded").textContent}
+
+${document.getElementById("pktModalHex").textContent}`;
 }
 function copyCurrentPacket() { N.copyText("Packet Detail", buildCurrentPacketBundle()); }
 function shareCurrentPacket() { N.shareText(document.getElementById("pktModalTitle").textContent, buildCurrentPacketBundle()); }

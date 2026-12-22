@@ -155,4 +155,35 @@ class OfflineDecoderTest {
         assertEquals("101", rec.commandId)
         assertEquals("decoded", rec.decoderStatus)
     }
+
+    @Test
+    fun testClaimCmd41DecodedBodyTree() {
+        val rawFrame = Redactor.hexToBytes("700000002800000008f8fcaa8901100218292093012a02656e70cdfdee058001358801019001079a0106362e31302e3640000000ca023d087f123939a503df02b105a107dc08f40ed211bc13a717b418c21ce31e93208921fe24ce2b8d2ce72ec432f433c736cf37be3a943c933ebf42d245ef3f")
+        val kcp = ByteArray(24 + rawFrame.size)
+        kcp[0] = 0xA6.toByte(); kcp[1] = 0x22; kcp[2] = 0x0F; kcp[3] = 0x65
+        kcp[4] = 81.toByte(); kcp[5] = 0.toByte(); kcp[12] = 1.toByte()
+        kcp[20] = (rawFrame.size and 0xFF).toByte()
+        System.arraycopy(rawFrame, 0, kcp, 24, rawFrame.size)
+
+        val reasm = KcpReassembler()
+        val segs = KcpReassembler.parseAllKcpSegments(kcp)
+        val msgs = reasm.feedPushSegment("outbound", segs[0], "172.65.178.124:11000")
+        assertEquals(1, msgs.size)
+        assertEquals("2", msgs[0].serviceId)
+        assertEquals("41", msgs[0].commandId)
+        val dj = msgs[0].decodedJson
+        val claim = dj.optJSONObject("red_packet_claim")
+        assertNotNull(claim)
+        assertEquals(127L, claim!!.getLong("f1_flag"))
+        assertEquals(29, claim.getInt("tapped_count"))
+        val bt = dj.optJSONObject("body_tree")
+        assertNotNull(bt)
+        val f41 = bt!!.optJSONObject("f41")
+        assertNotNull(f41)
+        assertEquals(127L, f41!!.getLong("f1"))
+        val f2Obj = f41.optJSONObject("f2")
+        assertNotNull(f2Obj)
+        assertEquals(29, f2Obj!!.getInt("count"))
+    }
+
 }

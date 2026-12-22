@@ -26,8 +26,10 @@ object AnalysisEngine {
 
 
     /**
-     * Returns ALL decoded Red Packet lifecycle events (chronological ASC) with BOTH decoded_json AND raw_hex,
-     * plus extracted settlements (including full all_participants array) and claims.
+     * Returns the COMPLETE Room-to-Red-Packet lifecycle (chronological ASC):
+     * Every outbound request & inbound response with decoded header (header_decoded),
+     * decoded body (body_decoded), parsed Red Packet insights, full all_participants array,
+     * and raw_hex — while collapsing duplicate unchanged idle snapshots.
      */
     fun getRedPacketTabData(db: ResearchDb): JSONObject {
         val events = JSONArray()
@@ -46,50 +48,79 @@ object AnalysisEngine {
             ORDER BY id ASC
             """.trimIndent()
         )
+        var lastIdleSnapKey = ""
+        var lastMicQueueKey = ""
         for (i in 0 until rows.length()) {
             val row = rows.getJSONObject(i)
             val dj = try { JSONObject(row.optString("decoded_json", "{}")) } catch (_: Exception) { JSONObject() }
             val pktId = row.optLong("id", 0L)
             val ts = row.optString("timestamp", "")
+            val dir = row.optString("direction", "")
+            val svc = row.optString("service_id", "")
+            val cmd = row.optString("command_id", "")
+            val rpe = dj.optJSONObject("red_packet_event")
+            val rpc = dj.optJSONObject("red_packet_claim")
+            val rps = dj.optJSONObject("red_packet_settlement")
             val phase = when {
-                dj.has("red_packet_settlement") -> "settlement"
-                dj.has("red_packet_claim") -> "claim_submit"
-                dj.has("red_packet_event") -> dj.optJSONObject("red_packet_event")?.optString("phase", "event") ?: "event"
+                rps != null -> "settlement"
+                rpc != null -> "claim_submit"
+                rpe != null -> rpe.optString("phase", "event")
                 else -> "other"
             }
+
+            if (phase == "snapshot_state" && cmd == "1" && rpe != null) {
+                val key = "${rpe.optLong("room_id")}|${rpe.optString("uuid")}|${rpe.optBoolean("active")}|${rpe.optLong("pool_gold")}"
+                if (key == lastIdleSnapKey) continue
+                lastIdleSnapKey = key
+            } else if (phase == "snapshot_active" || phase == "rain_start" || phase == "countdown") {
+                lastIdleSnapKey = ""
+            }
+            if (phase == "mic_queue_resp" && rpe != null) {
+                val qKey = "${rpe.optLong("room_id")}|${rpe.optJSONArray("queue_uids")?.toString() ?: ""}"
+                if (qKey == lastMicQueueKey) continue
+                lastMicQueueKey = qKey
+            }
+
+            val headerDecoded = dj.opt("header_tree") ?: dj.optJSONObject("header_summary") ?: JSONObject()
+            val bodyDecoded = dj.opt("body_tree") ?: dj.opt("body") ?: JSONObject()
+
             events.put(JSONObject().apply {
                 put("packet_id", pktId)
                 put("packet_index", row.optInt("packet_index", 0))
                 put("timestamp", ts)
-                put("direction", row.optString("direction", ""))
+                put("direction", dir)
                 put("src", row.optString("src", ""))
                 put("dst", row.optString("dst", ""))
-                put("service_id", row.optString("service_id", ""))
-                put("command_id", row.optString("command_id", ""))
+                put("service_id", svc)
+                put("command_id", cmd)
                 put("conv", row.optString("event_id", ""))
                 put("seq_num", row.optString("seq_num", ""))
                 put("payload_size", row.optInt("payload_size", 0))
                 put("compression", row.optString("compression", "none"))
                 put("phase", phase)
-                put("decoded", dj)
+                put("header_decoded", headerDecoded)
+                put("body_decoded", bodyDecoded)
+                if (rpe != null) put("red_packet_event", rpe)
+                if (rpc != null) put("red_packet_claim", rpc)
+                if (rps != null) put("red_packet_settlement", rps)
                 put("raw_hex", row.optString("raw_hex", ""))
             })
-            dj.optJSONObject("red_packet_settlement")?.let { s ->
-                val copy = JSONObject(s.toString())
+            if (rps != null) {
+                val copy = JSONObject(rps.toString())
                 copy.put("packet_id", pktId)
                 copy.put("timestamp", ts)
                 settlements.put(copy)
             }
-            dj.optJSONObject("red_packet_claim")?.let { c ->
-                val copy = JSONObject(c.toString())
+            if (rpc != null) {
+                val copy = JSONObject(rpc.toString())
                 copy.put("packet_id", pktId)
                 copy.put("timestamp", ts)
                 claims.put(copy)
             }
         }
         return JSONObject().apply {
-            put("studio", "Red Packet Traffic Research Studio v3.4")
-            put("mode", "red_packet_full_decoded")
+            put("studio", "Red Packet Traffic Research Studio v3.5.0")
+            put("mode", "red_packet_full_lifecycle_decoded")
             put("event_count", events.length())
             put("settlement_count", settlements.length())
             put("claim_count", claims.length())
@@ -99,17 +130,24 @@ object AnalysisEngine {
         }
     }
 
-
     fun streamRedPacketZip(db: ResearchDb, out: OutputStream) {
         val tabData = getRedPacketTabData(db)
+        val httpsBursts = db.queryToJsonArray(
+            """
+            SELECT id, timestamp, direction, transport, app_protocol, src, dst, payload_size
+            FROM packets
+            WHERE (dst LIKE '%weplayapp.com%' OR src LIKE '%weplayapp.com%')
+              AND app_protocol IN ('TLS_SNI','TLS_ENCRYPTED','QUIC_UDP','TCP_CONNECT')
+            ORDER BY id ASC
+            LIMIT 2000
+            """.trimIndent()
+        )
         val zos = java.util.zip.ZipOutputStream(out)
         zos.use { z ->
-            // 1. Full decoded JSON
             z.putNextEntry(java.util.zip.ZipEntry("red_packet_full_decoded.json"))
             z.write(tabData.toString(2).toByteArray(StandardCharsets.UTF_8))
             z.closeEntry()
 
-            // 2. Settlements players CSV (all players, not just Top 5)
             val csv = StringBuilder("settlement_index,room_id,player_index,uid,gold\n")
             val settles = tabData.optJSONArray("settlements") ?: JSONArray()
             for (si in 0 until settles.length()) {
@@ -125,7 +163,6 @@ object AnalysisEngine {
             z.write(csv.toString().toByteArray(StandardCharsets.UTF_8))
             z.closeEntry()
 
-            // 3. Raw hex dump of every Red Packet frame
             val hexTxt = StringBuilder()
             val evts = tabData.optJSONArray("events") ?: JSONArray()
             for (ei in 0 until evts.length()) {
@@ -135,6 +172,10 @@ object AnalysisEngine {
             }
             z.putNextEntry(java.util.zip.ZipEntry("red_packet_raw_hex.txt"))
             z.write(hexTxt.toString().toByteArray(StandardCharsets.UTF_8))
+            z.closeEntry()
+
+            z.putNextEntry(java.util.zip.ZipEntry("https_timing_correlation.json"))
+            z.write(httpsBursts.toString(2).toByteArray(StandardCharsets.UTF_8))
             z.closeEntry()
         }
     }
@@ -417,7 +458,7 @@ object AnalysisEngine {
         val stats = getDashboardStats(db)
         val timeline = buildTimeline(db, null)
         writer.write("{\n")
-        writer.write("\"studio\": \"Red Packet Traffic Research Studio v3.4\",\n")
+        writer.write("\"studio\": \"Red Packet Traffic Research Studio v3.5.0\",\n")
         writer.write("\"export_mode\": \"all_ports_sequence_and_decoded_payloads\",\n")
         writer.write("\"stats\": ${stats},\n")
         writer.write("\"timeline\": ${timeline},\n")

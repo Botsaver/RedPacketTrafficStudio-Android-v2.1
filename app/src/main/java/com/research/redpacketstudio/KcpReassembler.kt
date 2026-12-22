@@ -209,9 +209,22 @@ class KcpReassembler {
         }
 
 
+        private fun tryDecodePackedVarintsStrict(b: ByteArray): JSONArray? {
+            if (b.size < 2 || b.size > 4096) return null
+            val out = JSONArray()
+            var pos = 0
+            while (pos < b.size) {
+                val pair = readVarintFast(b, pos) ?: return null
+                if (pair.first < 0L) return null
+                out.put(pair.first)
+                pos = pair.second
+            }
+            return if (pos == b.size && out.length() >= 2) out else null
+        }
+
         private fun buildReadableTree(buf: ByteArray, depth: Int = 0): Any {
-            if (depth > 6 || buf.isEmpty()) return ""
-            val fields = parseFlatPb(buf) ?: return Redactor.bytesToHex(buf, 512)
+            if (depth > 6 || buf.isEmpty()) return JSONObject()
+            val fields = parseFlatPb(buf) ?: return Redactor.bytesToHex(buf, 1024)
             if (fields.isEmpty()) return JSONObject()
             val obj = JSONObject()
             for (f in fields) {
@@ -221,16 +234,29 @@ class KcpReassembler {
                     1, 5 -> "<fixed:${f.wireType}>"
                     2 -> {
                         val b = f.bytesVal
-                        val asStr = utf8OrEmpty(b)
-                        val isPrintable = b.isNotEmpty() && asStr.all { ch -> ch.code >= 32 || ch == '\n' || ch == '\r' || ch == '\t' }
-                        if (isPrintable) {
-                            asStr
+                        if (b.isEmpty()) {
+                            ""
                         } else {
-                            val sub = parseFlatPb(b)
-                            if (sub != null && sub.isNotEmpty() && b.size >= 2) {
-                                buildReadableTree(b, depth + 1)
+                            val asStr = utf8OrEmpty(b)
+                            val isPrintable = asStr.isNotEmpty() && asStr.all { ch -> ch.code >= 32 || ch == '\n' || ch == '\r' || ch == '\t' }
+                            if (isPrintable) {
+                                asStr
                             } else {
-                                "0x" + Redactor.bytesToHex(b, 512)
+                                val sub = parseFlatPb(b)
+                                if (sub != null && sub.isNotEmpty() && b.size >= 2) {
+                                    buildReadableTree(b, depth + 1)
+                                } else {
+                                    val packed = tryDecodePackedVarintsStrict(b)
+                                    if (packed != null) {
+                                        JSONObject().apply {
+                                            put("packed_varints", packed)
+                                            put("count", packed.length())
+                                            put("hex", Redactor.bytesToHex(b, 512))
+                                        }
+                                    } else {
+                                        "0x" + Redactor.bytesToHex(b, 512)
+                                    }
+                                }
                             }
                         }
                     }
@@ -276,7 +302,74 @@ class KcpReassembler {
         ): Boolean {
             val myUid = hdrSummary.optLong("f1", 0L)
             val roomId = hdrSummary.optLong("f14", 0L)
-            val topFields = parseFlatPb(effectiveBody) ?: return false
+            val topFields = if (effectiveBody.isEmpty()) emptyList() else (parseFlatPb(effectiveBody) ?: return false)
+
+            // 0. Full Room-to-Red-Packet Request & Response Lifecycle (both outbound requests and inbound responses)
+            if (svc == "16" && cmd == "14") {
+                decJson.put("red_packet_event", JSONObject().apply {
+                    put("phase", if (direction == "outbound") "room_lookup_req" else "room_lookup_resp")
+                    put("room_id", roomId)
+                    put("my_uid", myUid)
+                })
+                strsOut.add("ROOM_LOOKUP_$direction")
+                return false
+            }
+            if (direction == "outbound" && svc == "2" && cmd == "4") {
+                decJson.put("red_packet_event", JSONObject().apply {
+                    put("phase", "room_join_req")
+                    put("room_id", roomId)
+                    put("my_uid", myUid)
+                })
+                strsOut.add("ROOM_JOIN_REQ room=$roomId")
+                return false
+            }
+            if (direction == "outbound" && svc == "2" && cmd == "1") {
+                decJson.put("red_packet_event", JSONObject().apply {
+                    put("phase", "snapshot_poll_req")
+                    put("room_id", roomId)
+                    put("my_uid", myUid)
+                })
+                return false
+            }
+            if (svc == "2" && cmd == "8") {
+                decJson.put("red_packet_event", JSONObject().apply {
+                    put("phase", if (direction == "outbound") "room_chat_req" else "room_chat_resp")
+                    put("room_id", roomId)
+                    put("my_uid", myUid)
+                })
+                strsOut.add("ROOM_CHAT_$direction")
+                return false
+            }
+            if (svc == "2" && cmd == "81") {
+                val obj81 = JSONObject().apply {
+                    put("phase", if (direction == "outbound") "mic_queue_req" else "mic_queue_resp")
+                    put("room_id", roomId)
+                    put("my_uid", myUid)
+                }
+                if (direction == "inbound") {
+                    val b81 = topFields.firstOrNull { f -> f.fieldNum == 81 && f.wireType == 2 }?.bytesVal
+                    val f81 = if (b81 != null) parseFlatPb(b81) else null
+                    val qBytes = f81?.firstOrNull { f -> f.fieldNum == 1 && f.wireType == 2 }?.bytesVal
+                    if (qBytes != null) {
+                        val uids = decodePackedVarints(qBytes)
+                        val arr = JSONArray()
+                        for (u in uids) arr.put(u)
+                        obj81.put("queue_uids", arr)
+                        obj81.put("queue_count", uids.size)
+                    }
+                }
+                decJson.put("red_packet_event", obj81)
+                return false
+            }
+            if (svc == "2" && (cmd == "72" || cmd == "90")) {
+                val label = if (cmd == "72") "leaderboard" else "room_banner"
+                decJson.put("red_packet_event", JSONObject().apply {
+                    put("phase", if (direction == "outbound") "${label}_req" else "${label}_resp")
+                    put("room_id", roomId)
+                    put("my_uid", myUid)
+                })
+                return false
+            }
 
             // 1A. Server claim ACK: SVC=2, CMD=41 inbound
             if (direction == "inbound" && svc == "2" && cmd == "41") {
@@ -631,11 +724,20 @@ class KcpReassembler {
                     put("header_summary", hdrSummary)
                     put("header_pb", hdrPb)
                     put("header_tree", buildReadableTree(hdrBytes, 0))
-                    put("body_tree", if (compression == "raw_deflate") buildReadableTree(effectiveBody, 0) else buildReadableTree(bodyBytes, 0))
                 }
 
                 val isHugeSettlement = extractRedPacketInsights(
                     direction, svc, cmd, hdrSummary, effectiveBody, decJson, strs
+                )
+                decJson.put(
+                    "body_tree",
+                    when {
+                        effectiveBody.isEmpty() -> JSONObject()
+                        isHugeSettlement -> JSONObject()
+                            .put("note", "Full 100% decoded settlement is inside red_packet_settlement (top_winners + all_participants)")
+                            .put("decompressed_bytes", effectiveBody.size)
+                        else -> buildReadableTree(effectiveBody, 0)
+                    }
                 )
 
                 val bodyDec = when {

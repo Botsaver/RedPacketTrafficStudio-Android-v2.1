@@ -226,15 +226,17 @@ class MainActivity : AppCompatActivity() {
                 val outFile = File(cacheDir, fileName)
                 outFile.outputStream().use { out ->
                     when (mode) {
-                        "all_jsonl" -> AnalysisEngine.streamAllPacketsJsonl(db, out)
+                        "red_packet_zip" -> AnalysisEngine.streamRedPacketZip(db, out)
                         "red_packet_json" -> AnalysisEngine.streamRedPacketOnlyJson(db, out)
+                        "all_jsonl" -> AnalysisEngine.streamAllPacketsJsonl(db, out)
                         else -> AnalysisEngine.streamDecodedCaptureJson(db, out)
                     }
                 }
                 val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", outFile)
+                val mimeType = if (mode == "red_packet_zip") "application/zip" else "application/json"
                 runOnUiThread {
                     val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "application/json"
+                        type = mimeType
                         putExtra(Intent.EXTRA_SUBJECT, fileName)
                         putExtra(Intent.EXTRA_STREAM, uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
