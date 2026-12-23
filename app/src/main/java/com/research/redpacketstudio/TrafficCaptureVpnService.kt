@@ -91,6 +91,7 @@ class TrafficCaptureVpnService : VpnService() {
     private var pcapWriter: PcapWriter? = null
     private lateinit var db: ResearchDb
     private val kcpReassembler = KcpReassembler()
+    private var embeddedRoomWatcher: EmbeddedRoomWatcher? = null
 
     private val udpSessions = ConcurrentHashMap<String, UdpSession>()
     private val tcpSessions = ConcurrentHashMap<String, TcpSession>()
@@ -301,6 +302,17 @@ class TrafficCaptureVpnService : VpnService() {
             dbThread = Thread({ runDbFlusher() }, "RP-DbFlusher").apply { start() }
             selectorThread = Thread({ runSelectorLoop() }, "RP-NetSelector").apply { start() }
             tunThread = Thread({ runTunReader(pfd) }, "RP-TunReader").apply { start() }
+
+            // The watcher uses the same gateway/auth/protocol logic as the supplied pass.py.
+            // It runs as a separate authenticated UDP/KCP session and joins announced rooms itself.
+            embeddedRoomWatcher = EmbeddedRoomWatcher(
+                context = applicationContext,
+                db = db,
+                sessionIdProvider = { sessionId },
+                artifactIdProvider = { artifactId },
+                packetIndex = { pktIndex.incrementAndGet() },
+                status = { note -> lastStatusNote = note }
+            ).also { it.start() }
         } catch (e: Exception) {
             lastStatusNote = "Start failed: ${e.message}"
             stopCapture()
@@ -308,6 +320,8 @@ class TrafficCaptureVpnService : VpnService() {
     }
 
     private fun stopCapture() {
+        try { embeddedRoomWatcher?.stop() } catch (_: Exception) {}
+        embeddedRoomWatcher = null
         isRunning.set(false)
         try { selector?.wakeup() } catch (_: Exception) {}
         try { vpnInterface?.close() } catch (_: Exception) {}
